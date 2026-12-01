@@ -26,9 +26,9 @@ dependencies = [
   "requests>=2.34.2",
   "isodate>=0.7.2",
   "cryptography>=50.0.1",
-  "tekore>=6.2.0",
-  "dateparser>=1.5.0",
-  "redis>=8.1.0",
+  "tekore>=7.0.0",
+  "dateparser>=1.5.1",
+  "redis>=8.2.0",
   "praw>=8.0.3",
 ]
 
