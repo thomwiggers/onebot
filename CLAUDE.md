@@ -44,7 +44,7 @@ Key plugins:
 
 **Testing pattern:** Extend `onebot.testing.BotTestCase` (wraps `irc3.testing.BotTestCase`). Config via `config` dict, call `self.callFTU()` in setUp, simulate IRC with `self.bot.dispatch()`, verify with `self.assertSent()`. HTTP via betamax cassettes in `tests/fixtures/cassettes/`.
 
-**Deployment:** Docker image from `python:3.14-slim` + `uv`. `compose.yaml` runs bot + Redis + sandboxed Python container with resource limits.
+**Deployment:** Docker image from `python:3.14-slim` + `uv`. `docs/docker-compose.yml.example` runs bot + sandboxed Python container with resource limits.
 
 ## Code Style
 

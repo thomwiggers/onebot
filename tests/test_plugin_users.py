@@ -66,35 +66,16 @@ class UsersPluginTestWithNickserv(BotTestCase):
         assert task.result() == "nsaccount"
 
 
-class UsersPluginTestWithWhatcd(BotTestCase):
-    """Test the What.CD identifying method"""
-
+class UsersPluginTestWithInvalidMethod(BotTestCase):
     config: ClassVar[dict] = {
         "includes": ["onebot.plugins.users"],
-        "cmd": "!",
         "onebot.plugins.users": {"identify_by": "whatcd"},
     }
 
     @patch("irc3.plugins.storage.Storage")
-    def setUp(self, mock):
-        self.config["loop"] = asyncio.new_event_loop()
-        asyncio.set_event_loop(self.config["loop"])
-        self.callFTU()
-        self.bot.db = MockDb()
-        self.users = self.bot.get_plugin("onebot.plugins.users.UsersPlugin")
-
-    def tearDown(self):
-        super().tearDown()
-        self.bot.SIGINT()
-
-    def test_join(self):
-        self.bot.dispatch(":bar!200779@nankers.member.what.cd JOIN #chan")
-        self.bot.loop.run_until_complete(asyncio.sleep(0.001))
-        user = self.bot.get_user("bar")
-        assert user
-        task = asyncio.ensure_future(user.id())
-        self.bot.loop.run_until_complete(task)
-        assert task.result() == "nankers"
+    def test_is_refused(self, mock):
+        with self.assertRaises(ValueError):
+            self.callFTU()
 
 
 class UsersPluginTest(BotTestCase):
