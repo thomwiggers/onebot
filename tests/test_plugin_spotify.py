@@ -9,13 +9,19 @@ import asyncio
 import threading
 import unittest
 from collections import deque
+from types import SimpleNamespace
 from urllib.parse import quote
 
 from cryptography.fernet import Fernet
 from irc3.utils import IrcString
 
-from onebot.plugins.spotify import SpotifyResponseServer
+from onebot.plugins.spotify import (
+    SpotifyResponseServer,
+    _format_episode,
+    _format_track,
+)
 from onebot.plugins.users import User
+from onebot.testing import IrcBot
 
 
 class MockDb(dict):
@@ -218,3 +224,49 @@ class SpotifyCallbackTestCase(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def make_track(artist, name, album):
+    return SimpleNamespace(
+        artists=[SimpleNamespace(name=artist)],
+        name=name,
+        album=SimpleNamespace(name=album, release_date="2026-01-02"),
+        uri="spotify:track:68ozhSrI4eLbnUgih1SlOT",
+    )
+
+
+def sent_lines(content):
+    bot = IrcBot()
+    bot.privmsg("#chan", f"Thom is playing {content}")
+    return bot.sent
+
+
+class SpotifyFormatTestCase(unittest.TestCase):
+    # ASCII-art title: rows padded with spaces, and stacks of combining marks
+    ART = "\n".join(["():::(" + " " * 450, "  l  \u0285" + "\u0361" * 60] * 4)
+
+    def test_ordinary_track_is_unchanged(self):
+        assert _format_track(make_track("Artist", "Song", "Album")) == (
+            "Artist - “Song” (“Album”) (2026) (spotify:track:68ozhSrI4eLbnUgih1SlOT)"
+        )
+
+    def test_album_with_same_name_is_left_out(self):
+        assert _format_track(make_track("Artist", "Song", "Song")) == (
+            "Artist - “Song” (2026) (spotify:track:68ozhSrI4eLbnUgih1SlOT)"
+        )
+
+    def test_art_title_is_one_line(self):
+        assert len(sent_lines(f"x - “{self.ART}”")) > 1  # what used to happen
+
+        lines = sent_lines(
+            _format_track(make_track(self.ART, self.ART, self.ART + "x"))
+        )
+
+        assert len(lines) == 1
+        assert "  " not in lines[0]
+        assert lines[0].endswith("(2026) (spotify:track:68ozhSrI4eLbnUgih1SlOT)")
+
+    def test_art_episode_is_one_line(self):
+        episode = SimpleNamespace(name=self.ART, show=SimpleNamespace(name=self.ART))
+
+        assert len(sent_lines(_format_episode(episode))) == 1
