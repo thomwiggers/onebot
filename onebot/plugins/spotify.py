@@ -37,35 +37,29 @@ from irc3.plugins.command import command
 
 from onebot.text import shorten, single_line
 
-# Leaves room in the 512 bytes of an IRC message for the user's nick, the
-# target, and the prefix that the server adds when relaying it.
-MAX_CONTENT_BYTES = 380
-# At most three names go in a reply, so this always fits MAX_CONTENT_BYTES.
-MAX_NAME_BYTES = 100
+# Long names may split a reply over two IRC messages, but not more than that.
+MAX_NAME_BYTES = 250
+
+
+def _clean_name(name: str) -> str:
+    return shorten(single_line(name), MAX_NAME_BYTES)
 
 
 def _format_track(track) -> str:
-    """Describe a track on a single line that fits in one IRC message"""
-    artists = single_line(", ".join(artist.name for artist in track.artists))
-    name = single_line(track.name)
-    album = single_line(track.album.name)
-
-    def render(artists, name, album):
-        content = f"{artists} - “{name}”"
-        if album != name:
-            content += f" (“{album}”)"
-        return f"{content} ({track.album.release_date[:4]}) ({track.uri})"
-
-    content = render(artists, name, album)
-    if len(content.encode()) > MAX_CONTENT_BYTES:
-        content = render(*(shorten(s, MAX_NAME_BYTES) for s in (artists, name, album)))
-    return content
+    """Describe a track, keeping excessive names in check"""
+    artists = _clean_name(", ".join(artist.name for artist in track.artists))
+    name = _clean_name(track.name)
+    album = _clean_name(track.album.name)
+    content = f"{artists} - “{name}”"
+    if album != name:
+        content += f" (“{album}”)"
+    return f"{content} ({track.album.release_date[:4]}) ({track.uri})"
 
 
 def _format_episode(episode) -> str:
-    """Describe a podcast episode on a single line that fits in one IRC message"""
-    name = shorten(single_line(episode.name), 200)
-    show = shorten(single_line(episode.show.name), MAX_NAME_BYTES)
+    """Describe a podcast episode, keeping excessive names in check"""
+    name = _clean_name(episode.name)
+    show = _clean_name(episode.show.name)
     return f"episode “{name}” from “{show}”"
 
 

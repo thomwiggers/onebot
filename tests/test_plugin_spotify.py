@@ -255,18 +255,24 @@ class SpotifyFormatTestCase(unittest.TestCase):
             "Artist - “Song” (2026) (spotify:track:68ozhSrI4eLbnUgih1SlOT)"
         )
 
-    def test_art_title_is_one_line(self):
-        assert len(sent_lines(f"x - “{self.ART}”")) > 1  # what used to happen
+    def test_long_names_are_kept(self):
+        name = "Symphony " * 20
+        content = _format_track(make_track(name, name + "1", name + "2"))
+
+        assert "…" not in content
+
+    def test_art_title_takes_at_most_two_messages(self):
+        assert len(sent_lines(f"x - “{self.ART}”")) > 2  # what used to happen
 
         lines = sent_lines(
-            _format_track(make_track(self.ART, self.ART, self.ART + "x"))
+            _format_track(make_track(self.ART, self.ART, "x" + self.ART))
         )
 
-        assert len(lines) == 1
-        assert "  " not in lines[0]
-        assert lines[0].endswith("(2026) (spotify:track:68ozhSrI4eLbnUgih1SlOT)")
+        assert len(lines) <= 2
+        assert "  " not in "".join(lines)
+        assert lines[-1].endswith("(2026) (spotify:track:68ozhSrI4eLbnUgih1SlOT)")
 
-    def test_art_episode_is_one_line(self):
+    def test_art_episode_takes_at_most_two_messages(self):
         episode = SimpleNamespace(name=self.ART, show=SimpleNamespace(name=self.ART))
 
-        assert len(sent_lines(_format_episode(episode))) == 1
+        assert len(sent_lines(_format_episode(episode))) <= 2
