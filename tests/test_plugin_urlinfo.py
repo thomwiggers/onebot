@@ -10,6 +10,7 @@ import os
 import os.path
 import socket
 import unittest
+from functools import partial
 from pathlib import Path
 from typing import ClassVar
 from unittest.mock import MagicMock, patch
@@ -38,7 +39,16 @@ def patch_dns():
 
 def patch_page_fetch(session):
     """Fetch pages through this session instead of curl, so it can mock them"""
-    return patch("onebot.plugins.urlinfo.curl_requests.Session.get", session.get)
+
+    def get(_curl_session, *args, **kwargs):
+        response = session.get(*args, **kwargs)
+        if isinstance(response, requests.Response):
+            # Unlike curl, requests defaults to chunks of a single byte, which is
+            # slow enough to run into the time limit for reading a page
+            response.iter_content = partial(response.iter_content, 65536)
+        return response
+
+    return patch("onebot.plugins.urlinfo.curl_requests.Session.get", get)
 
 
 def mock_requests_get(*args, **kwargs):
