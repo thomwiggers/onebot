@@ -91,15 +91,20 @@ class TrakttvPlugin:
             trakt_user = await self.get_trakt_nick(mask.nick)
         user = mask.nick
 
-        request = await asyncio.to_thread(
-            requests.get,
-            f"https://api.trakt.tv/users/{trakt_user}/watching",
-            headers={
-                "Content-Type": "application/json",
-                "trakt-api-version": "2",
-                "trakt-api-key": self.client_id,
-            },
-        )
+        try:
+            request = await asyncio.to_thread(
+                requests.get,
+                f"https://api.trakt.tv/users/{trakt_user}/watching",
+                headers={
+                    "Content-Type": "application/json",
+                    "trakt-api-version": "2",
+                    "trakt-api-key": self.client_id,
+                },
+                timeout=10,
+            )
+        except requests.RequestException:
+            self.log.exception("Could not reach Trakt.tv")
+            return f"{user} Could not reach Trakt.tv"
         response = [user]
         if args["<user>"]:
             response.append(f"({trakt_user} on Trakt.tv)")
