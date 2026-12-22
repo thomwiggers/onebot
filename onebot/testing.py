@@ -62,6 +62,13 @@ class BotTestCase(Irc3BotTestCase):
 
     def callFTU(self, **config):
         config = dict(self.config, **config)
+        if "loop" not in config:
+            # irc3's stand-ins for the loop's methods still ask for the current
+            # loop, which Python 3.14 no longer creates on demand.
+            current_loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(current_loop)
+            self.addCleanup(asyncio.set_event_loop, None)
+            self.addCleanup(current_loop.close)
         self.bot = IrcBot(**config)
         # Register cleanup for real event loops to prevent ResourceWarnings
         loop = self.bot.loop
