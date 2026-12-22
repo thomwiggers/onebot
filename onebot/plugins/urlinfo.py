@@ -326,18 +326,20 @@ class UrlInfo:
         """YouTube URLs don't contain a <title>"""
         self.log.debug("Checking if this is a YouTube URL")
         parsed_host = urlparse(url)
-        if parsed_host.hostname == "youtu.be" or parsed_host.path.startswith(
-            "/shorts/"
-        ):
+        if parsed_host.hostname == "youtu.be":
             self.log.debug("Short YouTube URL")
-            video_id = parsed_host.path.lstrip("/")
+            video_id = parsed_host.path.strip("/")
         elif parsed_host.hostname in YOUTUBE_URLS:
-            args = parse_qs(parsed_host.query)
-            self.log.debug("Parsed args: '%r'", args)
-            video_id = args.get("v", [])[0]
-            if not video_id:
-                return
+            if parsed_host.path.startswith("/shorts/"):
+                video_id = parsed_host.path.removeprefix("/shorts/").strip("/")
+            else:
+                args = parse_qs(parsed_host.query)
+                self.log.debug("Parsed args: '%r'", args)
+                video_id = args.get("v", [""])[0]
         else:
+            return
+        if not video_id:
+            # Not a video, such as a channel or the front page
             return
         url = "https://www.googleapis.com/youtube/v3/videos"
         self.log.debug("Video ID = '%s'", video_id)
@@ -355,6 +357,8 @@ class UrlInfo:
                     return [f"Got response code {response.status_code}"]
             except ValueError:
                 return ["Invalid JSON response from YouTube API"]
+            if not data["items"]:
+                return ["Video not found"]
             title = data["items"][0]["snippet"]["title"]
             channel = data["items"][0]["snippet"]["channelTitle"]
             duration = timedelta_format(
