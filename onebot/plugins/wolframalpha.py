@@ -60,6 +60,7 @@ class WolframAlphaPlugin:
                     "i": question,
                     "units": "metric",
                 },
+                timeout=10,
             )
             response.raise_for_status()
             return f"{mask.nick}: {self.bot.redact_nicks(response.text, target=target)}"
