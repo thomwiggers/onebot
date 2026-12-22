@@ -255,11 +255,13 @@ class SpotifyFormatTestCase(unittest.TestCase):
             "Artist - “Song” (2026) (spotify:track:68ozhSrI4eLbnUgih1SlOT)"
         )
 
-    def test_long_names_are_kept(self):
-        name = "Symphony " * 20
-        content = _format_track(make_track(name, name + "1", name + "2"))
+    def test_album_is_dropped_when_too_long(self):
+        name = "Symphony" * 20
+        content = _format_track(make_track("Artist", name, name + "2"))
 
-        assert "…" not in content
+        assert content == (
+            f"Artist - “{name}” (2026) (spotify:track:68ozhSrI4eLbnUgih1SlOT)"
+        )
 
     def test_art_title_takes_at_most_two_messages(self):
         assert len(sent_lines(f"x - “{self.ART}”")) > 2  # what used to happen

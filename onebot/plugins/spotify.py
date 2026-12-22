@@ -39,6 +39,9 @@ from onebot.text import shorten, single_line
 
 # Long names may split a reply over two IRC messages, but not more than that.
 MAX_NAME_BYTES = 250
+# Tracks that take more than this are shown without their album. Leaves room in
+# the 512 bytes of an IRC message for the nick, target and server prefix.
+MAX_TRACK_BYTES = 380
 
 
 def _clean_name(name: str) -> str:
@@ -50,10 +53,13 @@ def _format_track(track) -> str:
     artists = _clean_name(", ".join(artist.name for artist in track.artists))
     name = _clean_name(track.name)
     album = _clean_name(track.album.name)
-    content = f"{artists} - “{name}”"
+    title = f"{artists} - “{name}”"
+    details = f" ({track.album.release_date[:4]}) ({track.uri})"
     if album != name:
-        content += f" (“{album}”)"
-    return f"{content} ({track.album.release_date[:4]}) ({track.uri})"
+        content = f"{title} (“{album}”){details}"
+        if len(content.encode()) <= MAX_TRACK_BYTES:
+            return content
+    return title + details
 
 
 def _format_episode(episode) -> str:
