@@ -13,7 +13,17 @@ from unittest.mock import patch
 
 import requests
 
+from onebot.plugins.urlinfo import _public_addresses
 from onebot.testing import BotTestCase
+
+PUBLIC_ADDRESS = [(None, None, None, "", ("93.184.216.34", 0))]
+
+
+def local_address(url):
+    """Check the URL as usual, but send curl to the local server"""
+    with patch("socket.getaddrinfo", return_value=PUBLIC_ADDRESS):
+        _public_addresses(url)
+    return ["127.0.0.1"]
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -67,15 +77,15 @@ class UrlInfoFetchTestCase(BotTestCase):
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.server.seen = []
         self.server.delay = 6
-        self.base = f"http://127.0.0.1:{self.server.server_port}"
+        # This host doesn't exist, so curl only gets there if it uses our lookup
+        self.base = f"http://web.invalid:{self.server.server_port}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
 
     def process(self, path):
-        """Process a page, without the check that would block the local server"""
-        address = [(None, None, None, "", ("93.184.216.34", 0))]
-        with patch("onebot.plugins.urlinfo.socket.getaddrinfo", return_value=address):
+        """Process a page of the local server"""
+        with patch("onebot.plugins.urlinfo._public_addresses", local_address):
             return self.plugin._process_url(self.session, self.base + path)
 
     def test_looks_like_a_browser_with_our_user_agent(self):
@@ -105,8 +115,8 @@ class UrlInfoFetchTestCase(BotTestCase):
         self.assertIsNone(self.process("/to-file"))
 
     def test_private_address_is_not_fetched(self):
-        # Without patching the lookup, the local server is a private address
-        self.assertIsNone(self.plugin._process_url(self.session, self.base + "/title"))
+        url = f"http://127.0.0.1:{self.server.server_port}/title"
+        self.assertIsNone(self.plugin._process_url(self.session, url))
         self.assertEqual(self.server.seen, [])
 
     def test_error_status(self):
@@ -122,7 +132,7 @@ class UrlInfoFetchTestCase(BotTestCase):
         port = self.server.server_port
         with patch(
             "onebot.plugins.urlinfo.socket.getaddrinfo",
-            return_value=[(None, None, None, "", ("93.184.216.34", 0))],
+            return_value=PUBLIC_ADDRESS,
         ) as lookup:
             self.plugin._process_url(
                 self.session, f"http://127.0.0.1:{port}\\@checked.invalid/title"

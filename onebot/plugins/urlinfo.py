@@ -30,6 +30,7 @@ import praw.models
 import prawcore
 import requests
 from bs4 import BeautifulSoup, XMLParsedAsHTMLWarning
+from curl_cffi import CurlOpt
 from curl_cffi import requests as curl_requests
 from irc3 import event, plugin
 from isodate import parse_duration
@@ -128,6 +129,44 @@ class UrlRedirectException(Exception):
     def __init__(self, next: str):
         super().__init__()
         self.next = next
+
+
+def _public_addresses(url: str) -> list[str]:
+    """Look up the addresses of the host of a URL
+
+    Raises UrlSkipException unless all of them are on the public internet, so that
+    people can't use the bot to reach the network that it runs in.
+    """
+    try:
+        parsed_url = urlparse(url)
+        # Redirects can point to any scheme, and curl also reads file://
+        if parsed_url.scheme not in ("http", "https"):
+            raise UrlSkipException()
+        addresses = []
+        for _f, _t, _p, _c, sockaddr in socket.getaddrinfo(parsed_url.hostname, None):
+            ip = ipaddress.ip_address(sockaddr[0])
+            # is_global is also false for ranges that are not "private", such as
+            # 100.64.0.0/10, which carriers and Tailscale use
+            if not ip.is_global or ip.is_multicast or ip.is_reserved:
+                raise UrlSkipException()
+            addresses.append(str(ip))
+    except (OSError, ValueError):
+        # Unresolvable host or unparseable address
+        raise UrlSkipException() from None
+    # getaddrinfo repeats each address for every type of socket
+    return list(dict.fromkeys(addresses))
+
+
+def _pin_addresses(url: str) -> dict:
+    """Curl options to connect only to addresses that we checked
+
+    If curl looked up the host by itself, the DNS server could give it another
+    address than the one that we checked.
+    """
+    parsed_url = urlparse(url)
+    port = parsed_url.port or (443 if parsed_url.scheme == "https" else 80)
+    # The wildcard also covers hosts that curl spells differently, such as IDNs
+    return {CurlOpt.RESOLVE: [f"*:{port}:{','.join(_public_addresses(url))}"]}
 
 
 REDDIT_USER_PATTERN = re.compile(r"^/u(?:ser)?/(?P<user>[^/]+)/?$")
@@ -249,27 +288,8 @@ class UrlInfo:
         return None
 
     def _process_url_local(self, _session, url: str, **kwargs):
-        try:
-            parsed_url = urlparse(url)
-            # Redirects can point to any scheme, and curl also reads file://
-            if parsed_url.scheme not in ("http", "https"):
-                raise UrlSkipException()
-            # filter out private addresses
-            # May raise exceptions
-            for _f, _t, _p, _c, sockaddr in socket.getaddrinfo(
-                parsed_url.hostname, None
-            ):
-                ip = ipaddress.ip_address(sockaddr[0])
-                if (
-                    ip.is_private
-                    or ip.is_loopback
-                    or ip.is_link_local
-                    or ip.is_reserved
-                ):
-                    raise UrlSkipException()
-        except (OSError, ValueError):
-            # Unresolvable host or unparseable address
-            raise UrlSkipException() from None
+        """Skip URLs that don't point to a public web server"""
+        _public_addresses(url)
 
     def _process_url_urlmap(self, session, url: str, **kwargs) -> None:
         o = urlparse(url)
@@ -647,6 +667,7 @@ class UrlInfo:
         self, session: requests.Session, url: str, **kwargs
     ) -> list[str]:
         """Default URL processor: fetches the page and extracts its title or metadata."""
+        curl_options = _pin_addresses(url)
         try:
             with (
                 # Cookies that the page sets end up in the jar of our session
@@ -654,6 +675,7 @@ class UrlInfo:
                     impersonate=IMPERSONATE,
                     headers=REQUEST_HEADERS,
                     cookies=session.cookies,
+                    curl_options=curl_options,
                 ) as http,
                 # Don't let curl follow redirects: each hop has to pass
                 # _process_url_local first.

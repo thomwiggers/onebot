@@ -15,9 +15,17 @@ from unittest.mock import MagicMock, patch
 import praw
 import prawcore
 import requests
+from curl_cffi import CurlOpt
 from curl_cffi.requests import exceptions as curl_exceptions
 
-from onebot.plugins.urlinfo import _read_body, sizeof_fmt, timedelta_format
+from onebot.plugins.urlinfo import (
+    UrlSkipException,
+    _pin_addresses,
+    _public_addresses,
+    _read_body,
+    sizeof_fmt,
+    timedelta_format,
+)
 from onebot.testing import BotTestCase
 
 from .test_plugin_urlinfo import patch_page_fetch
@@ -69,6 +77,55 @@ class FormattersTestCase(unittest.TestCase):
         response.iter_content.return_value = [b"a" * 1048576] * 40
         self.assertEqual(_read_body(response), (-1, None))
         response.close.assert_called_once()
+
+
+def resolve_to(*addresses):
+    # getaddrinfo returns every address once for each type of socket
+    results = [(None, None, None, "", (a, 0)) for a in addresses for _ in range(3)]
+    return patch("socket.getaddrinfo", return_value=results)
+
+
+class PublicAddressesTestCase(unittest.TestCase):
+    def test_public(self):
+        with resolve_to("93.184.216.34", "2606:4700::1111"):
+            self.assertEqual(
+                _public_addresses("https://example.com/"),
+                ["93.184.216.34", "2606:4700::1111"],
+            )
+
+    def test_not_public(self):
+        for address in (
+            "10.0.0.1",
+            "127.0.0.1",
+            "169.254.169.254",
+            "100.100.1.1",  # carrier-grade NAT and Tailscale
+            "0.0.0.0",
+            "224.0.0.1",
+            "::1",
+            "fe80::1",
+            "fd7a:115c:a1e0::1",
+            "ff02::1",
+            "::ffff:10.0.0.1",
+            "64:ff9b::a00:1",  # 10.0.0.1 through NAT64
+        ):
+            with (
+                self.subTest(address=address),
+                resolve_to("93.184.216.34", address),
+                self.assertRaises(UrlSkipException),
+            ):
+                _public_addresses("https://example.com/")
+
+    def test_pinned_addresses(self):
+        for url, port in [
+            ("http://example.com/", 80),
+            ("https://example.com/", 443),
+            ("https://example.com:8443/", 8443),
+        ]:
+            with self.subTest(url=url), resolve_to("93.184.216.34", "2606:4700::1111"):
+                self.assertEqual(
+                    _pin_addresses(url),
+                    {CurlOpt.RESOLVE: [f"*:{port}:93.184.216.34,2606:4700::1111"]},
+                )
 
 
 class UrlInfoProcessorsTestCase(BotTestCase):
@@ -157,13 +214,22 @@ class UrlInfoProcessorsTestCase(BotTestCase):
 
     def test_redirect_to_private_address_is_not_followed(self):
         private = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.168.1.1", 0))]
-        with patch("socket.getaddrinfo", side_effect=[PUBLIC_ADDRESS, private]):
+        # The first URL is looked up for the check, and again for the fetch
+        lookups = [PUBLIC_ADDRESS, PUBLIC_ADDRESS, private]
+        with patch("socket.getaddrinfo", side_effect=lookups):
             result = self.process(
                 "https://example.com/a",
                 make_response(status_code=302, url="http://router.example.com/"),
             )
         self.assertIsNone(result)
         self.session.get.assert_called_once()
+
+    def test_dns_rebinding(self):
+        """A host that turns private between the check and the fetch is skipped"""
+        private = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.168.1.1", 0))]
+        with patch("socket.getaddrinfo", side_effect=[PUBLIC_ADDRESS, private]):
+            self.assertIsNone(self.process("https://example.com/a", make_page("A")))
+        self.session.get.assert_not_called()
 
     def test_redirect_loop(self):
         url = "https://example.com/a"
