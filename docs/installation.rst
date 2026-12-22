@@ -4,14 +4,9 @@ Installation
 
 To run OneBot you need at least Python 3.11.5.
 
-At the command line::
+The version on PyPI is outdated, so install OneBot from its repository::
 
-    $ pip install onebot
-
-Or, if you have virtualenvwrapper installed::
-
-    $ mkvirtualenv onebot
-    $ pip install onebot
+    $ pip install git+https://github.com/thomwiggers/onebot
 
 You should now have the ``onebot`` command available.
 
