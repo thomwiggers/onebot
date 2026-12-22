@@ -6,10 +6,10 @@
 This plugin allows to query stonks
 """
 
-import json
 import logging
-import re
+import time
 from typing import ClassVar, Self
+from urllib.parse import quote
 
 import irc3
 import requests
@@ -18,61 +18,57 @@ from irc3.plugins.command import command
 logger = logging.getLogger(__name__)
 
 
+API_URL = "https://query1.finance.yahoo.com/v8/finance/chart/"
 NOT_FOUND_MSG = "Symbol not found (perhaps try a variant symbol like .AS?)"
+CURRENCY_SYMBOLS = {"EUR": "€", "GBP": "£", "USD": "$"}
+
+
+def market_state(periods, now):
+    """Tell in which of Yahoo's trading periods we are
+
+    >>> periods = {"pre": {"start": 1, "end": 2}, "regular": {"start": 2, "end": 3}}
+    >>> market_state(periods, 2)
+    'REGULAR'
+    >>> market_state(periods, 3)
+    'CLOSED'
+    """
+    for name, period in periods.items():
+        if period["start"] <= now < period["end"]:
+            return name.upper()
+    return "CLOSED"
 
 
 def stonks(symbol):
-    headers = {"User-agent": "Mozilla/5.0"}
-    url = f"https://finance.yahoo.com/quote/{symbol}?p={symbol}"
-    response = requests.get(url, headers=headers)
+    try:
+        response = requests.get(
+            API_URL + quote(symbol, safe=""),
+            headers={"User-agent": "Mozilla/5.0"},
+            params={"range": "1d", "interval": "1d"},
+            timeout=10,
+        )
+    except requests.RequestException:
+        logger.exception("could not reach yahoo finance")
+        return "Error when fetching from Yahoo Finance"
+    if response.status_code == requests.codes.not_found:
+        return NOT_FOUND_MSG
     if response.status_code != requests.codes.ok:
         return "Error when fetching from Yahoo Finance"
-    text = response.text
-
-    # Look for begin and end of the JSON Blob
-    json_start = re.search("root.App.main = ", text)
-    all_json_ends = re.finditer("}}}};", text)
-
-    # The JSON Blob has several ends matching the pattern.
-    # Therefore the json_end has to be bigger than the JSON_start
-    for match in all_json_ends:
-        if match.span()[1] > json_start.span()[1]:
-            json_end = match
-            break
-
-    if json_start is None or json_end is None:
-        return "Unexpected response from Yahoo Finance"
-
-    # Cut down the text to only the JSON
-    text_cut = text[json_start.span()[1] : json_end.span()[1] - 1]
-
-    # Read the JSON and look for the preferred data
-    try:
-        data = json.loads(text_cut)
-    except json.JSONDecodeError:
-        return "Invalid JSON from Yahoo Finance"
 
     try:
-        stock = data["context"]["dispatcher"]["stores"]["QuoteSummaryStore"]["price"]
-
-        if stock["regularMarketPrice"]["raw"] == 0:
-            return NOT_FOUND_MSG
-
-        if stock["regularMarketChangePercent"]["raw"] > 0.0:
-            percentage = f"+{stock['regularMarketChangePercent']['fmt']}"
-        else:
-            percentage = stock["regularMarketChangePercent"]["fmt"]
-
-        output = (
+        stock = response.json()["chart"]["result"][0]["meta"]
+        currency = stock["currency"]
+        currency = CURRENCY_SYMBOLS.get(currency, f"{currency} ")
+        price = f"{stock['regularMarketPrice']:.{stock['priceHint']}f}"
+        state = market_state(stock["currentTradingPeriod"], time.time())
+        return (
             f"{stock['shortName']}, "
-            f"{stock['currencySymbol']}{stock['regularMarketPrice']['fmt']}, "
-            f"{percentage}, "
-            f"{stock['exchangeName']} ({stock['marketState']})"
+            f"{currency}{price}, "
+            f"{stock['regularMarketChangePercent']:+.2f}%, "
+            f"{stock['fullExchangeName']} ({state})"
         )
-    except KeyError:
+    except (ValueError, KeyError, IndexError, TypeError):
         logger.exception("problem with response from yahoo finance")
-        return NOT_FOUND_MSG
-    return output
+        return "Unexpected response from Yahoo Finance"
 
 
 @irc3.plugin
