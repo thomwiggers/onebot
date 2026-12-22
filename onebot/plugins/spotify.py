@@ -35,6 +35,39 @@ import tekore as tk
 from cryptography.fernet import Fernet, InvalidToken
 from irc3.plugins.command import command
 
+from onebot.text import shorten, single_line
+
+# Long names may split a reply over two IRC messages, but not more than that.
+MAX_NAME_BYTES = 250
+# Tracks that take more than this are shown without their album. Leaves room in
+# the 512 bytes of an IRC message for the nick, target and server prefix.
+MAX_TRACK_BYTES = 380
+
+
+def _clean_name(name: str) -> str:
+    return shorten(single_line(name), MAX_NAME_BYTES)
+
+
+def _format_track(track) -> str:
+    """Describe a track, keeping excessive names in check"""
+    artists = _clean_name(", ".join(artist.name for artist in track.artists))
+    name = _clean_name(track.name)
+    album = _clean_name(track.album.name)
+    title = f"{artists} - “{name}”"
+    details = f" ({track.album.release_date[:4]}) ({track.uri})"
+    if album != name:
+        content = f"{title} (“{album}”){details}"
+        if len(content.encode()) <= MAX_TRACK_BYTES:
+            return content
+    return title + details
+
+
+def _format_episode(episode) -> str:
+    """Describe a podcast episode, keeping excessive names in check"""
+    name = _clean_name(episode.name)
+    show = _clean_name(episode.show.name)
+    return f"episode “{name}” from “{show}”"
+
 
 @irc3.plugin
 class SpotifyPlugin:
@@ -93,22 +126,14 @@ class SpotifyPlugin:
 
         playing_type = currently_playing.currently_playing_type
         if playing_type == tk.model.CurrentlyPlayingType.track:
-            track = currently_playing.item
-            artists = ", ".join(artist.name for artist in track.artists)
-            album = track.album
             response = f"{mask.nick} is playing "
-            content = f"{artists} - “{track.name}”"
-            if album.name != track.name:
-                content += f" (“{album.name}”)"
-            content += f" ({album.release_date[:4]})"
-            content += f" ({track.uri})"
+            content = _format_track(currently_playing.item)
             return response + self.bot.redact_nicks(content, target=target)
         elif playing_type == tk.model.CurrentlyPlayingType.ad:
             return "You're playing an ad!"
         elif playing_type == tk.model.CurrentlyPlayingType.episode:
-            episode = currently_playing.item
             response = f"{mask.nick} is listening to "
-            content = f"episode “{episode.name}” from “{episode.show.name}”"
+            content = _format_episode(currently_playing.item)
             return response + self.bot.redact_nicks(content, target=target)
         else:
             response = f"{mask.nick} is listening to "
