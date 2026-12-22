@@ -4,15 +4,31 @@
 History
 =======
 
-1.4.0 (UNRELEASED)
+2.0.0 (UNRELEASED)
 ------------------
 
-* Use Github actions instead of Travis
-* Add Python plugin
-* Add wolfram alpha plugin
-* Add Spotify plugin
-* Add YouTube API support to urlinfo
-* Fetch pages in urlinfo with ``curl_cffi``, so that fewer sites block the bot
+Breaking changes:
+
+* Require Python 3.11 or newer
+* Remove the what.cd plugin and the ``whatcd`` identification method
+* Ignore Twitter links in the URL plugin, as they no longer give useful results
+
+New features:
+
+* Add plugins for Python, Wolfram|Alpha, Spotify, stock prices (``stonks``),
+  Home Assistant and Dutch license plates (``rdw_kenteken``)
+* Support YouTube, Reddit, Wikipedia and other MediaWiki sites in the URL plugin
+* Prefer the ``og:title`` of a page over its ``<title>`` in the URL plugin
+* Add the ``whoami`` command, which shows your account and permissions
+* Redact nicknames in replies, so that they don't highlight people
+* Provide Docker images for the bot and the Python sandbox
+
+Other changes:
+
+* Fetch pages in the URL plugin with ``curl_cffi``, so that fewer sites block the bot
+* Fix the Spotify login for users that the bot doesn't know yet
+* Store user settings as JSON
+* Use GitHub Actions, uv and ruff for development
 
 1.3.3 (2019-08-26)
 ------------------

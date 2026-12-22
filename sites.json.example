@@ -1,6 +1,6 @@
 {
-    "https://what.cd/login.php": {
-        "username": "DutchDude",
+    "https://example.com/login.php": {
+        "username": "username",
         "password": "password"
     }
 }
