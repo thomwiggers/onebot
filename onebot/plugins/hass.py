@@ -1,9 +1,9 @@
 """
 ================================================
-:mod:`onebot.plugins.psa` PSA
+:mod:`onebot.plugins.hass` Home Assistant
 ================================================
 
-This plugin allows admins to send broadcasts
+This plugin shows the state of Home Assistant sensors
 """
 
 from json import JSONDecodeError
@@ -28,7 +28,7 @@ class HassPlugin:
         self.config = bot.config.get(__name__, {})
         self.api_key = self.config.get("api_key")
         self.hass_host = self.config.get("hass_host")
-        self.allowed_sensors = self.config.get("sensors")
+        self.allowed_sensors = self.config.get("sensors", [])
 
     @command
     def solar(self, _mask, _target, _args):
@@ -56,7 +56,11 @@ class HassPlugin:
             "Authorization": f"Bearer {self.api_key}",
             "content-type": "application/json",
         }
-        rsp = requests.get(url, headers=headers)
+        try:
+            rsp = requests.get(url, headers=headers, timeout=10)
+        except requests.RequestException:
+            self.log.exception("Could not reach HA")
+            return "Could not reach Home Assistant"
         if not rsp.ok:
             self.log.error(
                 "Invalid response from HA: code %d: '%r'", rsp.status_code, rsp.text

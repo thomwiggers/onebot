@@ -1,0 +1,349 @@
+"""
+test_plugin_urlinfo_processors
+------------------------------
+
+Tests for how urlinfo handles messages, responses and specific sites
+"""
+
+import datetime
+import socket
+import unittest
+from types import SimpleNamespace
+from typing import ClassVar
+from unittest.mock import MagicMock, patch
+
+import praw
+import prawcore
+import requests
+
+from onebot.plugins.urlinfo import _read_body, sizeof_fmt, timedelta_format
+from onebot.testing import BotTestCase
+
+from .test_plugin_users import MockDb
+
+PUBLIC_ADDRESS = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]
+
+
+def make_response(body=b"", status_code=200, reason="OK", url=None, **headers):
+    response = requests.Response()
+    response.status_code = status_code
+    response.reason = reason
+    response.headers.update({k.replace("_", "-"): v for k, v in headers.items()})
+    response._content = body
+    response._content_consumed = True
+    if url is not None:
+        response._next = requests.Request("GET", url).prepare()
+    return response
+
+
+def make_page(title):
+    return make_response(f"<title>{title}</title>".encode(), Content_Type="text/html")
+
+
+class FormattersTestCase(unittest.TestCase):
+    def test_sizeof_fmt(self):
+        for size, expected in [
+            (-1, "large"),
+            (1, "1.0B"),
+            (1536, "1.5KiB"),
+            (3 * 1024**2, "3.0MiB"),
+            (1024**8, "1.0YiB"),
+        ]:
+            with self.subTest(size=size):
+                self.assertEqual(sizeof_fmt(size), expected)
+
+    def test_timedelta_format(self):
+        for seconds, expected in [
+            (5, "0m5s"),
+            (3661, "1h1m1s"),
+            (90061, "1d1h1m1s"),
+        ]:
+            with self.subTest(seconds=seconds):
+                duration = datetime.timedelta(seconds=seconds)
+                self.assertEqual(timedelta_format(duration), expected)
+
+    def test_read_body_gives_up_on_huge_files(self):
+        response = MagicMock()
+        response.iter_content.return_value = [b"a" * 1048576] * 40
+        self.assertEqual(_read_body(response), (-1, None))
+        response.close.assert_called_once()
+
+
+class UrlInfoProcessorsTestCase(BotTestCase):
+    config: ClassVar[dict] = {
+        "includes": ["onebot.plugins.urlinfo", "onebot.plugins.users"],
+        "onebot.plugins.urlinfo": {
+            "youtube_api_key": "my-key",
+            "ignored_channels": ["#quiet"],
+            "ignored_nicks": ["otherbot"],
+        },
+        "onebot.plugins.urlinfo.urlmap": {"old.example.com": "new.example.com"},
+        "cmd": "!",
+    }
+
+    @patch("irc3.plugins.storage.Storage")
+    def setUp(self, mock):
+        super().setUp()
+        self.callFTU()
+        self.bot.db = MockDb()
+        self.plugin = self.bot.get_plugin("onebot.plugins.urlinfo.UrlInfo")
+        dns = patch("socket.getaddrinfo", return_value=PUBLIC_ADDRESS)
+        dns.start()
+        self.addCleanup(dns.stop)
+        self.session = MagicMock()
+
+    def process(self, url, *responses):
+        self.session.get.side_effect = responses
+        return self.plugin._process_url(self.session, url)
+
+    # Messages
+
+    def say(self, message, target="#chan", nick="bar", event="PRIVMSG"):
+        with patch("requests.Session.get", side_effect=self.pages) as get:
+            self.bot.dispatch(f":{nick}!foo@host {event} {target} :{message}")
+        return get
+
+    @staticmethod
+    def pages(url, **kwargs):
+        return make_page(f"Title of {url.rsplit('/', 1)[1]}")
+
+    def test_message_with_url(self):
+        self.say("look: https://example.com/a!")
+        self.assertSent(["PRIVMSG #chan :“Title of a!”."])
+
+    def test_message_with_multiple_urls(self):
+        self.say("https://example.com/a https://example.com/b https://example.com/a")
+        self.assertSent(["PRIVMSG #chan :(1) “Title of a” (2) “Title of b”."])
+
+    def test_ignored_messages(self):
+        url = "https://example.com/a"
+        for kwargs in (
+            {"target": "#quiet"},
+            {"nick": "otherbot"},
+            {"nick": self.bot.nick},
+            {"event": "NOTICE"},
+            {"target": self.bot.nick},
+        ):
+            with self.subTest(**kwargs):
+                self.say(url, **kwargs).assert_not_called()
+                self.assertSent([])
+
+    def test_failing_url_does_not_stop_the_others(self):
+        def process(session, url):
+            if url.endswith("a"):
+                raise RuntimeError
+            return ["ok"]
+
+        with patch.object(self.plugin, "_process_url", process):
+            self.say("https://example.com/a https://example.com/b")
+        self.assertSent(["PRIVMSG #chan :(2) ok."])
+
+    # Generic pages
+
+    def test_redirect(self):
+        result = self.process(
+            "https://example.com/a",
+            make_response(status_code=302, url="https://example.com/b"),
+            make_page("B"),
+        )
+        self.assertEqual(result, ["“B”"])
+        self.assertEqual(
+            [call.args[0] for call in self.session.get.call_args_list],
+            ["https://example.com/a", "https://example.com/b"],
+        )
+
+    def test_redirect_to_private_address_is_not_followed(self):
+        private = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.168.1.1", 0))]
+        with patch("socket.getaddrinfo", side_effect=[PUBLIC_ADDRESS, private]):
+            result = self.process(
+                "https://example.com/a",
+                make_response(status_code=302, url="http://router.example.com/"),
+            )
+        self.assertIsNone(result)
+        self.session.get.assert_called_once()
+
+    def test_redirect_loop(self):
+        url = "https://example.com/a"
+        redirects = [make_response(status_code=302, url=url) for _ in range(20)]
+        self.assertEqual(self.process(url, *redirects), ["Too many redirects"])
+
+    def test_urlmap(self):
+        self.process("https://old.example.com/a", make_page("A"))
+        self.assertEqual(
+            self.session.get.call_args.args, ("https://new.example.com/a",)
+        )
+
+    def test_http_error(self):
+        response = make_response(status_code=404, reason="Not Found")
+        self.assertEqual(
+            self.process("https://example.com/a", response),
+            ["error: HTTP 404", "not found"],
+        )
+
+    def test_request_errors(self):
+        url = "https://example.com/a"
+        self.assertEqual(self.process(url, requests.Timeout()), ["Timeout"])
+        self.assertEqual(self.process(url, requests.ConnectionError()), [])
+
+    def test_page_without_title(self):
+        response = make_response(b"<p>hi</p>", Content_Type="text/html")
+        self.assertEqual(self.process("https://example.com/a", response), [])
+
+    def test_files(self):
+        for content_type, size, expected in [
+            (
+                "application/zip",
+                2048,
+                ["Content-Type:", "application/zip", "Filesize:", "2.0KiB"],
+            ),
+            ("image/png", 2048, []),
+            ("application/pdf", 2048, []),
+            (
+                "image/png",
+                6 * 1024**2,
+                ["Content-Type:", "image/png", "Filesize:", "6.0MiB"],
+            ),
+        ]:
+            with self.subTest(content_type=content_type, size=size):
+                response = make_response(
+                    Content_Type=content_type, Content_Length=str(size)
+                )
+                self.assertEqual(
+                    self.process("https://example.com/a", response), expected
+                )
+
+    # YouTube
+
+    def youtube(self, url, items):
+        response = MagicMock(status_code=200)
+        response.json.return_value = {"items": items}
+        return self.process(url, response)
+
+    def test_youtube(self):
+        item = {
+            "snippet": {"title": "Video", "channelTitle": "Channel"},
+            "contentDetails": {"duration": "PT1H2M3S"},
+        }
+        for url in (
+            "https://www.youtube.com/watch?v=abc",
+            "https://youtu.be/abc",
+            "https://www.youtube.com/shorts/abc",
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(
+                    self.youtube(url, [item]), ["“Video” (1h2m3s) — Channel"]
+                )
+                params = self.session.get.call_args.kwargs["params"]
+                self.assertEqual(params["id"], "abc")
+                self.assertEqual(params["key"], "my-key")
+
+    def test_youtube_video_not_found(self):
+        self.assertEqual(self.youtube("https://youtu.be/abc", []), ["Video not found"])
+
+    def test_youtube_errors(self):
+        url = "https://youtu.be/abc"
+        self.assertEqual(
+            self.process(url, make_response(b"{}", status_code=403)),
+            ["Got response code 403"],
+        )
+        self.assertEqual(
+            self.process(url, make_response(b"<html>")),
+            ["Invalid JSON response from YouTube API"],
+        )
+
+    def test_pages_that_are_not_youtube_videos(self):
+        for url in (
+            "https://www.youtube.com/@channel",
+            "https://example.com/shorts/abc",
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(self.process(url, make_page("Page")), ["“Page”"])
+
+    # Reddit
+
+    def test_reddit_disabled(self):
+        self.plugin.praw = None
+        self.assertEqual(
+            self.process("https://www.reddit.com/r/crypto"),
+            ["Reddit support is not enabled, API key not provided"],
+        )
+
+    def test_reddit(self):
+        subreddit = SimpleNamespace(display_name_prefixed="r/crypto")
+        submission = SimpleNamespace(
+            subreddit=subreddit, title="Not cryptocurrency", author="alice"
+        )
+        self.plugin.praw = MagicMock()
+        self.plugin.praw.submission.return_value = submission
+        self.plugin.praw.comment.return_value = SimpleNamespace(
+            submission=submission, author=SimpleNamespace(name="bob")
+        )
+        post = "https://www.reddit.com/r/crypto/comments/7jrba2/not_cryptocurrency/"
+        for url, expected in [
+            (post, "/r/crypto: “Not cryptocurrency” by /u/alice"),
+            (f"{post}de3ywos/", "/r/crypto comment by bob on “Not cryptocurrency”"),
+            ("https://reddit.com/u/alice", "/u/alice on Reddit"),
+            ("https://www.reddit.com/media?url=x", "Reddit"),
+            ("https://www.reddit.com/", "Reddit"),
+        ]:
+            with self.subTest(url=url):
+                self.assertEqual(" ".join(self.process(url)), expected)
+        self.plugin.praw.submission.assert_called_once_with("7jrba2")
+        self.plugin.praw.comment.assert_called_once_with("de3ywos")
+
+    def test_reddit_errors(self):
+        self.plugin.praw = MagicMock()
+        url = "https://www.reddit.com/r/crypto/comments/7jrba2/title/"
+        not_found = prawcore.exceptions.NotFound(MagicMock(status_code=404))
+        for error, expected in [
+            (not_found, "Subreddit not found"),
+            (praw.exceptions.PRAWException("oops"), "Some exception occurred oops"),
+        ]:
+            with self.subTest(error=error):
+                self.plugin.praw.submission.side_effect = error
+                self.assertEqual(" ".join(self.process(url)), expected)
+
+    # MediaWiki
+
+    def test_mediawiki_html_login(self):
+        self.session.get.side_effect = [
+            make_response(b"{}"),  # no login token
+            make_response(
+                b'<form action="/login"><input name="wpLoginToken" value="t"></form>'
+            ),
+        ]
+        self.session.post.return_value = make_response(b"Log out")
+
+        self.plugin._mediawiki_login(
+            self.session,
+            "https://wiki.example.com/api.php",
+            "user",
+            "pass",
+            "wiki.example.com",
+        )
+
+        [call] = self.session.post.call_args_list
+        self.assertEqual(call.args, ("https://wiki.example.com/login",))
+        self.assertEqual(call.kwargs["data"]["wpName"], "user")
+        self.assertEqual(call.kwargs["data"]["wpPassword"], "pass")
+        self.assertEqual(call.kwargs["data"]["wpLoginToken"], "t")
+        self.assertIn("wiki.example.com", self.plugin.mediawiki_logged_in)
+
+    def test_mediawiki_failed_html_login(self):
+        self.session.get.side_effect = [
+            make_response(b"{}"),
+            make_response(b'<form action="/login"></form>'),
+        ]
+        self.session.post.return_value = make_response(b"Wrong password")
+
+        self.plugin._mediawiki_login(
+            self.session, "https://wiki.example.com/api.php", "u", "p", "wiki"
+        )
+        self.assertEqual(self.plugin.mediawiki_logged_in, set())
+
+    def test_mediawiki_page_not_found(self):
+        page = make_response(b'{"query": {"pages": {"-1": {}}}}')
+        self.assertEqual(
+            self.process("https://en.wikipedia.org/wiki/Nope", page),
+            ["MediaWiki: Page not found"],
+        )
