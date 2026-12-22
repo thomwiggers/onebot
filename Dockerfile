@@ -6,13 +6,18 @@ ENV PYTHONUNBUFFERED=1
 
 WORKDIR /app
 
-# Install dependencies first for caching
+# Use the Python of the base image, and install into /app/.venv
+ENV UV_PYTHON_DOWNLOADS=never
+ENV PATH="/app/.venv/bin:$PATH"
+
+# Install dependencies first for caching. --locked installs the versions from
+# uv.lock, which are the ones CI tested, and fails if the lockfile is outdated.
 COPY pyproject.toml uv.lock /app/
-RUN uv pip install --no-cache-dir --system -r pyproject.toml
+RUN uv sync --no-cache --locked --no-dev --no-install-project
 
 # Copy application and install it
 COPY . /app
-RUN uv pip install --no-cache-dir --system .
+RUN uv sync --no-cache --locked --no-dev --no-editable
 
 RUN useradd -m onebot && mkdir /config && chown onebot:onebot /config
 USER onebot
