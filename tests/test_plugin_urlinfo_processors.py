@@ -15,10 +15,12 @@ from unittest.mock import MagicMock, patch
 import praw
 import prawcore
 import requests
+from curl_cffi.requests import exceptions as curl_exceptions
 
 from onebot.plugins.urlinfo import _read_body, sizeof_fmt, timedelta_format
 from onebot.testing import BotTestCase
 
+from .test_plugin_urlinfo import patch_page_fetch
 from .test_plugin_users import MockDb
 
 PUBLIC_ADDRESS = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]
@@ -32,7 +34,7 @@ def make_response(body=b"", status_code=200, reason="OK", url=None, **headers):
     response._content = body
     response._content_consumed = True
     if url is not None:
-        response._next = requests.Request("GET", url).prepare()
+        response.headers["Location"] = url
     return response
 
 
@@ -94,12 +96,13 @@ class UrlInfoProcessorsTestCase(BotTestCase):
 
     def process(self, url, *responses):
         self.session.get.side_effect = responses
-        return self.plugin._process_url(self.session, url)
+        with patch_page_fetch(self.session):
+            return self.plugin._process_url(self.session, url)
 
     # Messages
 
     def say(self, message, target="#chan", nick="bar", event="PRIVMSG"):
-        with patch("requests.Session.get", side_effect=self.pages) as get:
+        with patch("curl_cffi.requests.Session.get", side_effect=self.pages) as get:
             self.bot.dispatch(f":{nick}!foo@host {event} {target} :{message}")
         return get
 
@@ -182,8 +185,10 @@ class UrlInfoProcessorsTestCase(BotTestCase):
 
     def test_request_errors(self):
         url = "https://example.com/a"
-        self.assertEqual(self.process(url, requests.Timeout()), ["Timeout"])
-        self.assertEqual(self.process(url, requests.ConnectionError()), [])
+        self.assertEqual(
+            self.process(url, curl_exceptions.Timeout("slow")), ["Timeout"]
+        )
+        self.assertEqual(self.process(url, curl_exceptions.ConnectionError("down")), [])
 
     def test_page_without_title(self):
         response = make_response(b"<p>hi</p>", Content_Type="text/html")

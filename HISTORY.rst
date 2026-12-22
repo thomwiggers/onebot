@@ -25,6 +25,7 @@ New features:
 
 Other changes:
 
+* Fetch pages in the URL plugin with ``curl_cffi``, so that fewer sites block the bot
 * Fix the Spotify login for users that the bot doesn't know yet
 * Store user settings as JSON
 * Use GitHub Actions, uv and ruff for development

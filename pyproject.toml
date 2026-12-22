@@ -30,6 +30,7 @@ dependencies = [
   "dateparser>=1.5.1",
   "redis>=8.2.0",
   "praw>=8.0.3",
+  "curl-cffi>=0.17.1",
 ]
 
 [project.urls]

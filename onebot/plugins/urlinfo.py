@@ -19,7 +19,8 @@ import time
 import warnings
 from collections.abc import Callable
 from contextlib import closing
-from io import StringIO
+from http import HTTPStatus
+from io import BytesIO
 from typing import Self
 from urllib.parse import ParseResult, parse_qs, unquote, urljoin, urlparse
 
@@ -28,8 +29,8 @@ import praw.exceptions
 import praw.models
 import prawcore
 import requests
-import requests.exceptions
 from bs4 import BeautifulSoup, XMLParsedAsHTMLWarning
+from curl_cffi import requests as curl_requests
 from irc3 import event, plugin
 from isodate import parse_duration
 
@@ -67,12 +68,12 @@ def timedelta_format(duration: datetime.timedelta):
 
 def _read_body(response) -> tuple[int, str | None]:
     """Count the size of the body of files"""
-    content = StringIO()
+    content = BytesIO()
     size = 0
     start_time = time.time()
-    for chunk in response.iter_content(102400):
+    for chunk in response.iter_content():
         if size < 5 * 1048576:
-            content.write(chunk.decode("utf-8", "ignore"))
+            content.write(chunk)
         elif size > 30 * 1048576:
             response.close()
             return -1, None
@@ -81,7 +82,7 @@ def _read_body(response) -> tuple[int, str | None]:
             return -1, None
         size += len(chunk)
 
-    return size, content.getvalue()
+    return size, content.getvalue().decode("utf-8", "ignore")
 
 
 URL_PATTERN = re.compile(r"\bhttps?://\S+")
@@ -108,6 +109,17 @@ def _find_urls(string: str) -> list[str]:
     return urls
 
 
+def _reason(response) -> str:
+    """Get the reason for a status code, which HTTP/2 responses don't include"""
+    reason = response.reason
+    if not reason:
+        try:
+            reason = HTTPStatus(response.status_code).phrase
+        except ValueError:
+            reason = "unknown error"
+    return reason.lower()
+
+
 class UrlSkipException(Exception):
     pass
 
@@ -122,6 +134,16 @@ REDDIT_USER_PATTERN = re.compile(r"^/u(?:ser)?/(?P<user>[^/]+)/?$")
 
 # User agent for PRAW
 USER_AGENT_STRING = "OneBot by /u/DutchDudeWCD"
+
+REQUEST_HEADERS = {
+    "User-Agent": "script:onebot:irc",
+    "Accept-Language": "en-GB, en-US, en, nl-NL, nl",
+}
+
+# Bot detection blocks the TLS and HTTP/2 fingerprint of Python, so fetch pages
+# with those of a browser. The User-Agent stays our own: some sites reject a
+# browser User-Agent they can't verify, or send it a page without a title.
+IMPERSONATE = "firefox"
 
 
 @plugin
@@ -228,10 +250,14 @@ class UrlInfo:
 
     def _process_url_local(self, _session, url: str, **kwargs):
         try:
+            parsed_url = urlparse(url)
+            # Redirects can point to any scheme, and curl also reads file://
+            if parsed_url.scheme not in ("http", "https"):
+                raise UrlSkipException()
             # filter out private addresses
             # May raise exceptions
             for _f, _t, _p, _c, sockaddr in socket.getaddrinfo(
-                urlparse(url).hostname, None
+                parsed_url.hostname, None
             ):
                 ip = ipaddress.ip_address(sockaddr[0])
                 if (
@@ -622,27 +648,34 @@ class UrlInfo:
     ) -> list[str]:
         """Default URL processor: fetches the page and extracts its title or metadata."""
         try:
-            with closing(
-                session.get(url, allow_redirects=False, timeout=4, stream=True)
-            ) as response:
-                if (
-                    response.status_code in (301, 302, 307, 308)
-                    and response.next
-                    and response.next.url
-                ):
-                    raise UrlRedirectException(response.next.url)
+            with (
+                # Cookies that the page sets end up in the jar of our session
+                curl_requests.Session(
+                    impersonate=IMPERSONATE,
+                    headers=REQUEST_HEADERS,
+                    cookies=session.cookies,
+                ) as http,
+                # Don't let curl follow redirects: each hop has to pass
+                # _process_url_local first.
+                closing(
+                    http.get(url, allow_redirects=False, timeout=4, stream=True)
+                ) as response,
+            ):
+                location = response.headers.get("Location")
+                if response.status_code in (301, 302, 307, 308) and location:
+                    raise UrlRedirectException(urljoin(url, location))
 
                 return self._handle_default_response(response)
         except UrlRedirectException:
             raise
-        except requests.exceptions.Timeout:
+        except curl_requests.exceptions.Timeout:
             self.log.debug("Timeout while requesting %s", url)
             return ["Timeout"]
         except Exception:
             self.log.exception("Error in _process_url_default for %s", url)
             return []
 
-    def _handle_default_response(self, response: requests.Response) -> list[str]:
+    def _handle_default_response(self, response: curl_requests.Response) -> list[str]:
         """Handle the response from the default URL processor."""
         content_type = response.headers.get("Content-Type", "text/html").split(";")[0]
         size_header = response.headers.get("Content-Length")
@@ -655,7 +688,7 @@ class UrlInfo:
         self.log.debug("File size: %s, Content-Type: %s", size, content_type)
 
         if not response.ok:
-            return [f"error: HTTP {response.status_code}", response.reason.lower()]
+            return [f"error: HTTP {response.status_code}", _reason(response)]
 
         if size < 0:
             return ["Safety error: unknown size, not reading"]
@@ -664,7 +697,9 @@ class UrlInfo:
             return self._format_metadata(content_type, size)
 
         if size < (1048576 * 2):
-            html_content = content or response.content.decode("utf-8", "ignore")
+            if content is None:
+                _, content = _read_body(response)
+            html_content = content or ""
             self.log.debug("HTML content length: %s", len(html_content))
             return self._extract_title_from_content(html_content)
 
@@ -730,12 +765,7 @@ class UrlInfo:
         messages = []
         with requests.Session() as session:
             for index, url in enumerate(urls, 1):
-                session.headers.update(
-                    {
-                        "User-Agent": "script:onebot:irc",
-                        "Accept-Language": "en-GB, en-US, en, nl-NL, nl",
-                    }
-                )
+                session.headers.update(REQUEST_HEADERS)
                 if self.cookiejar:
                     session.cookies = self.cookiejar
 
