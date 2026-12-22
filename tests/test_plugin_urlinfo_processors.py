@@ -5,8 +5,10 @@ test_plugin_urlinfo_processors
 Tests for how urlinfo handles messages, responses and specific sites
 """
 
+import asyncio
 import datetime
 import socket
+import threading
 import unittest
 from types import SimpleNamespace
 from typing import ClassVar
@@ -15,9 +17,17 @@ from unittest.mock import MagicMock, patch
 import praw
 import prawcore
 import requests
+from curl_cffi import CurlOpt
 from curl_cffi.requests import exceptions as curl_exceptions
 
-from onebot.plugins.urlinfo import _read_body, sizeof_fmt, timedelta_format
+from onebot.plugins.urlinfo import (
+    UrlSkipException,
+    _pin_addresses,
+    _public_addresses,
+    _read_body,
+    sizeof_fmt,
+    timedelta_format,
+)
 from onebot.testing import BotTestCase
 
 from .test_plugin_urlinfo import patch_page_fetch
@@ -71,6 +81,55 @@ class FormattersTestCase(unittest.TestCase):
         response.close.assert_called_once()
 
 
+def resolve_to(*addresses):
+    # getaddrinfo returns every address once for each type of socket
+    results = [(None, None, None, "", (a, 0)) for a in addresses for _ in range(3)]
+    return patch("socket.getaddrinfo", return_value=results)
+
+
+class PublicAddressesTestCase(unittest.TestCase):
+    def test_public(self):
+        with resolve_to("93.184.216.34", "2606:4700::1111"):
+            self.assertEqual(
+                _public_addresses("https://example.com/"),
+                ["93.184.216.34", "2606:4700::1111"],
+            )
+
+    def test_not_public(self):
+        for address in (
+            "10.0.0.1",
+            "127.0.0.1",
+            "169.254.169.254",
+            "100.100.1.1",  # carrier-grade NAT and Tailscale
+            "0.0.0.0",
+            "224.0.0.1",
+            "::1",
+            "fe80::1",
+            "fd7a:115c:a1e0::1",
+            "ff02::1",
+            "::ffff:10.0.0.1",
+            "64:ff9b::a00:1",  # 10.0.0.1 through NAT64
+        ):
+            with (
+                self.subTest(address=address),
+                resolve_to("93.184.216.34", address),
+                self.assertRaises(UrlSkipException),
+            ):
+                _public_addresses("https://example.com/")
+
+    def test_pinned_addresses(self):
+        for url, port in [
+            ("http://example.com/", 80),
+            ("https://example.com/", 443),
+            ("https://example.com:8443/", 8443),
+        ]:
+            with self.subTest(url=url), resolve_to("93.184.216.34", "2606:4700::1111"):
+                self.assertEqual(
+                    _pin_addresses(url),
+                    {CurlOpt.RESOLVE: [f"*:{port}:93.184.216.34,2606:4700::1111"]},
+                )
+
+
 class UrlInfoProcessorsTestCase(BotTestCase):
     config: ClassVar[dict] = {
         "includes": ["onebot.plugins.urlinfo", "onebot.plugins.users"],
@@ -86,7 +145,9 @@ class UrlInfoProcessorsTestCase(BotTestCase):
     @patch("irc3.plugins.storage.Storage")
     def setUp(self, mock):
         super().setUp()
-        self.callFTU()
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        self.callFTU(loop=loop)
         self.bot.db = MockDb()
         self.plugin = self.bot.get_plugin("onebot.plugins.urlinfo.UrlInfo")
         dns = patch("socket.getaddrinfo", return_value=PUBLIC_ADDRESS)
@@ -101,9 +162,20 @@ class UrlInfoProcessorsTestCase(BotTestCase):
 
     # Messages
 
+    def assertSent(self, lines):
+        # irc3's version only supports a mocked event loop
+        self.assertEqual(self.bot.sent, lines)
+
     def say(self, message, target="#chan", nick="bar", event="PRIVMSG"):
-        with patch("curl_cffi.requests.Session.get", side_effect=self.pages) as get:
+        """Send a message and wait for the bot to finish handling it"""
+
+        async def dispatch():
             self.bot.dispatch(f":{nick}!foo@host {event} {target} :{message}")
+            while tasks := asyncio.all_tasks() - {asyncio.current_task()}:
+                await asyncio.wait(tasks, timeout=5)
+
+        with patch("curl_cffi.requests.Session.get", side_effect=self.pages) as get:
+            self.bot.loop.run_until_complete(dispatch())
         return get
 
     @staticmethod
@@ -141,6 +213,32 @@ class UrlInfoProcessorsTestCase(BotTestCase):
             self.say("https://example.com/a https://example.com/b")
         self.assertSent(["PRIVMSG #chan :(2) ok."])
 
+    def test_slow_page_does_not_block_the_bot(self):
+        waiting, loaded = threading.Event(), threading.Event()
+
+        def process(session, url):
+            if url.endswith("slow"):
+                waiting.set()
+                # Only the event loop can finish this
+                return ["slow" if loaded.wait(timeout=5) else "blocked"]
+            return ["fast"]
+
+        async def dispatch():
+            for page in ("slow", "fast"):
+                message = f"PRIVMSG #chan :https://example.com/{page}"
+                self.bot.dispatch(f":bar!foo@host {message}")
+            while not waiting.is_set():
+                await asyncio.sleep(0.01)
+            self.assertSent([])
+            loaded.set()
+            while tasks := asyncio.all_tasks() - {asyncio.current_task()}:
+                await asyncio.wait(tasks, timeout=5)
+
+        with patch.object(self.plugin, "_process_url", process):
+            self.bot.loop.run_until_complete(dispatch())
+        # Replies come in the order of the messages
+        self.assertSent(["PRIVMSG #chan :slow.", "PRIVMSG #chan :fast."])
+
     # Generic pages
 
     def test_redirect(self):
@@ -157,13 +255,22 @@ class UrlInfoProcessorsTestCase(BotTestCase):
 
     def test_redirect_to_private_address_is_not_followed(self):
         private = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.168.1.1", 0))]
-        with patch("socket.getaddrinfo", side_effect=[PUBLIC_ADDRESS, private]):
+        # The first URL is looked up for the check, and again for the fetch
+        lookups = [PUBLIC_ADDRESS, PUBLIC_ADDRESS, private]
+        with patch("socket.getaddrinfo", side_effect=lookups):
             result = self.process(
                 "https://example.com/a",
                 make_response(status_code=302, url="http://router.example.com/"),
             )
         self.assertIsNone(result)
         self.session.get.assert_called_once()
+
+    def test_dns_rebinding(self):
+        """A host that turns private between the check and the fetch is skipped"""
+        private = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.168.1.1", 0))]
+        with patch("socket.getaddrinfo", side_effect=[PUBLIC_ADDRESS, private]):
+            self.assertIsNone(self.process("https://example.com/a", make_page("A")))
+        self.session.get.assert_not_called()
 
     def test_redirect_loop(self):
         url = "https://example.com/a"
