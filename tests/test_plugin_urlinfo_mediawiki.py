@@ -28,10 +28,16 @@ class MediaWikiUrlInfoTestCase(unittest.TestCase):
         self.bot.log = MagicMock()
         self.plugin = UrlInfo(self.bot)
 
-    def test_wikipedia(self):
+    @patch(
+        "socket.getaddrinfo",
+        return_value=[
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("198.35.26.96", 443))
+        ],
+    )
+    def test_wikipedia(self, _dns):
         with requests.Session() as session:
             session.headers.update({"User-Agent": "script:onebot:irc"})
-            with Betamax(session).use_cassette("wikipedia"):
+            with Betamax(session).use_cassette("wikipedia", record="none"):
                 for url, expected in [
                     (
                         "https://en.wikipedia.org/wiki/Python_(programming_language)",
