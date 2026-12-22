@@ -26,6 +26,16 @@ with Betamax.configure() as config:
     config.cassette_library_dir = "tests/fixtures/cassettes"
 
 
+PUBLIC_ADDRESS = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]
+
+
+def patch_dns():
+    """Resolve all hosts to a public address, so tests don't need a network"""
+    return patch(
+        "onebot.plugins.urlinfo.socket.getaddrinfo", return_value=PUBLIC_ADDRESS
+    )
+
+
 def mock_requests_get(*args, **kwargs):
     """Mock a response object"""
 
@@ -108,12 +118,7 @@ class UrlInfoTestCase(BotTestCase):
         session = MagicMock()
         session.get.side_effect = mock_requests_get
         # fb-example.html has og:title "Trolley problem memes" and a very long <title>
-        with patch(
-            "onebot.plugins.urlinfo.socket.getaddrinfo",
-            return_value=[
-                (socket.AF_INET, socket.SOCK_STREAM, 0, "", ("157.240.241.35", 0))
-            ],
-        ):
+        with patch_dns():
             result = self.plugin._process_url(session, "https://facebook.com")
         self.assertIsNotNone(result)
         title = " ".join(result)
@@ -128,7 +133,8 @@ class UrlInfoTestCase(BotTestCase):
         self.assertIsNotNone(result)
         self.assertLess(len(" ".join(result)), 320)
 
-    def test_twitter(self):
+    @patch_dns()
+    def test_twitter(self, _dns):
         with requests.Session() as session:
             for url in [
                 "https://twitter.com/jack/status/20",
@@ -149,10 +155,11 @@ class UrlInfoTestCase(BotTestCase):
                     result = self.plugin._process_url(session, url)
                     self.assertIsNone(result)
 
-    def test_url_nos(self) -> None:
+    @patch_dns()
+    def test_url_nos(self, _dns) -> None:
         with (
             requests.Session() as session,
-            Betamax(session).use_cassette("test_url_nos"),
+            Betamax(session).use_cassette("test_url_nos", record="none"),
         ):
             for url, expected_title in [
                 (
@@ -166,7 +173,8 @@ class UrlInfoTestCase(BotTestCase):
                     title = " ".join(result)
                     self.assertEqual(title, expected_title)
 
-    def test_instagram(self):
+    @patch_dns()
+    def test_instagram(self, _dns):
         """Instagram reel URLs show og:title instead of the generic page title."""
         with requests.Session() as session:
             session.headers.update(
