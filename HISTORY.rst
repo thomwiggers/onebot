@@ -12,6 +12,7 @@ History
 * Add wolfram alpha plugin
 * Add Spotify plugin
 * Add YouTube API support to urlinfo
+* Fetch pages in urlinfo with ``curl_cffi``, so that fewer sites block the bot
 
 1.3.3 (2019-08-26)
 ------------------

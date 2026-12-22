@@ -36,6 +36,11 @@ def patch_dns():
     )
 
 
+def patch_page_fetch(session):
+    """Fetch pages through this session instead of curl, so it can mock them"""
+    return patch("onebot.plugins.urlinfo.curl_requests.Session.get", session.get)
+
+
 def mock_requests_get(*args, **kwargs):
     """Mock a response object"""
 
@@ -56,6 +61,9 @@ def mock_requests_get(*args, **kwargs):
             }
             self.content = self._file_name.read_bytes()
             self._filehandle = self._file_name.open()
+
+        def iter_content(self):
+            yield self.content
 
         def close(self, *args, **kwargs):
             self._filehandle.close()
@@ -118,7 +126,7 @@ class UrlInfoTestCase(BotTestCase):
         session = MagicMock()
         session.get.side_effect = mock_requests_get
         # fb-example.html has og:title "Trolley problem memes" and a very long <title>
-        with patch_dns():
+        with patch_dns(), patch_page_fetch(session):
             result = self.plugin._process_url(session, "https://facebook.com")
         self.assertIsNotNone(result)
         title = " ".join(result)
@@ -160,6 +168,7 @@ class UrlInfoTestCase(BotTestCase):
         with (
             requests.Session() as session,
             Betamax(session).use_cassette("test_url_nos", record="none"),
+            patch_page_fetch(session),
         ):
             for url, expected_title in [
                 (
@@ -187,7 +196,10 @@ class UrlInfoTestCase(BotTestCase):
                     "Accept-Encoding": "gzip, deflate",
                 }
             )
-            with Betamax(session).use_cassette("test_instagram", record="none"):
+            with (
+                Betamax(session).use_cassette("test_instagram", record="none"),
+                patch_page_fetch(session),
+            ):
                 result = self.plugin._process_url(
                     session,
                     "https://www.instagram.com/reel/DXEal3zjIPx/?utm_source=ig_web_copy_link",
