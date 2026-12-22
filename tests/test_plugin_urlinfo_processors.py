@@ -5,8 +5,10 @@ test_plugin_urlinfo_processors
 Tests for how urlinfo handles messages, responses and specific sites
 """
 
+import asyncio
 import datetime
 import socket
+import threading
 import unittest
 from types import SimpleNamespace
 from typing import ClassVar
@@ -143,7 +145,9 @@ class UrlInfoProcessorsTestCase(BotTestCase):
     @patch("irc3.plugins.storage.Storage")
     def setUp(self, mock):
         super().setUp()
-        self.callFTU()
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        self.callFTU(loop=loop)
         self.bot.db = MockDb()
         self.plugin = self.bot.get_plugin("onebot.plugins.urlinfo.UrlInfo")
         dns = patch("socket.getaddrinfo", return_value=PUBLIC_ADDRESS)
@@ -158,9 +162,20 @@ class UrlInfoProcessorsTestCase(BotTestCase):
 
     # Messages
 
+    def assertSent(self, lines):
+        # irc3's version only supports a mocked event loop
+        self.assertEqual(self.bot.sent, lines)
+
     def say(self, message, target="#chan", nick="bar", event="PRIVMSG"):
-        with patch("curl_cffi.requests.Session.get", side_effect=self.pages) as get:
+        """Send a message and wait for the bot to finish handling it"""
+
+        async def dispatch():
             self.bot.dispatch(f":{nick}!foo@host {event} {target} :{message}")
+            while tasks := asyncio.all_tasks() - {asyncio.current_task()}:
+                await asyncio.wait(tasks, timeout=5)
+
+        with patch("curl_cffi.requests.Session.get", side_effect=self.pages) as get:
+            self.bot.loop.run_until_complete(dispatch())
         return get
 
     @staticmethod
@@ -197,6 +212,32 @@ class UrlInfoProcessorsTestCase(BotTestCase):
         with patch.object(self.plugin, "_process_url", process):
             self.say("https://example.com/a https://example.com/b")
         self.assertSent(["PRIVMSG #chan :(2) ok."])
+
+    def test_slow_page_does_not_block_the_bot(self):
+        waiting, loaded = threading.Event(), threading.Event()
+
+        def process(session, url):
+            if url.endswith("slow"):
+                waiting.set()
+                # Only the event loop can finish this
+                return ["slow" if loaded.wait(timeout=5) else "blocked"]
+            return ["fast"]
+
+        async def dispatch():
+            for page in ("slow", "fast"):
+                message = f"PRIVMSG #chan :https://example.com/{page}"
+                self.bot.dispatch(f":bar!foo@host {message}")
+            while not waiting.is_set():
+                await asyncio.sleep(0.01)
+            self.assertSent([])
+            loaded.set()
+            while tasks := asyncio.all_tasks() - {asyncio.current_task()}:
+                await asyncio.wait(tasks, timeout=5)
+
+        with patch.object(self.plugin, "_process_url", process):
+            self.bot.loop.run_until_complete(dispatch())
+        # Replies come in the order of the messages
+        self.assertSent(["PRIVMSG #chan :slow.", "PRIVMSG #chan :fast."])
 
     # Generic pages
 

@@ -8,6 +8,7 @@ This plugin shows information about urls posted.
 
 """
 
+import asyncio
 import datetime
 import ipaddress
 import logging
@@ -251,6 +252,9 @@ class UrlInfo:
                 user_agent=USER_AGENT_STRING,
                 check_for_async=False,
             )
+
+        # Lookups share cookies and logins, so do them one at a time
+        self.lookup_lock = asyncio.Lock()
 
         # URL processors
         self.url_processors: list[Callable[..., list[str] | None]] = [
@@ -759,7 +763,7 @@ class UrlInfo:
         r"^:(?P<mask>\S+!\S+@\S+) (?P<event>(PRIVMSG|NOTICE)) "
         r"(?P<target>\S+) :\s*(?P<data>(.*(https?://)).*)$"
     )
-    def on_message(self, mask, event, target, data):
+    async def on_message(self, mask, event, target, data):
         if not self._should_process_message(mask, event, target):
             return
 
@@ -767,7 +771,9 @@ class UrlInfo:
         if not urls:
             return
 
-        messages = self._process_urls(urls)
+        # Pages can take seconds to load, so don't make the rest of the bot wait
+        async with self.lookup_lock:
+            messages = await asyncio.to_thread(self._process_urls, urls)
         if messages:
             response = "{}.".format(" ".join(messages))
             self.bot.privmsg(target, self.bot.redact_nicks(response, target=target))
