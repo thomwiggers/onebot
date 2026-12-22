@@ -2,7 +2,7 @@
 Installation
 ============
 
-To run OneBot you need at least Python 3.11.
+To run OneBot you need at least Python 3.11.5.
 
 At the command line::
 

@@ -9,7 +9,7 @@ History
 
 Breaking changes:
 
-* Require Python 3.11 or newer
+* Require Python 3.11.5 or newer
 * Remove the what.cd plugin and the ``whatcd`` identification method
 * Ignore Twitter links in the URL plugin, as they no longer give useful results
 
