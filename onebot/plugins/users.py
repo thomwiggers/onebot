@@ -151,7 +151,6 @@ class UsersPlugin:
 
     Identification methods available:
         - ``mask``: Use the hostmask
-        - ``whatcd``: Get the what.cd username from the host mask
         - ``nickserv``: Parse nickserv info from ``WHOIS``.
     """
 
@@ -165,11 +164,11 @@ class UsersPlugin:
         self.bot = bot
         config = bot.config.get(__name__, {})
         method = config.get("identify_by", "mask")
-        if method not in ("mask", "nickserv", "whatcd"):
+        if method not in ("mask", "nickserv"):
             raise ValueError(
                 "Invalid configuration: UsersPlugin.identifying_method invalid"
             )
-        self.identifying_method: Literal["mask", "nickserv", "whatcd"] = method
+        self.identifying_method: Literal["mask", "nickserv"] = method
         self.log = bot.log.getChild(__name__)
         self.connection_lost()
 
@@ -367,20 +366,9 @@ class UsersPlugin:
                     return mask.host
 
             return User(mask, channels, get_account, self.bot.db)
-        if self.identifying_method == "whatcd":
-
-            async def id_func():
-                assert mask.host is not None
-                match = re.match(r"^\d+@(.*)\.\w+\.what\.cd", mask.host.lower())
-                if match:
-                    return match.group(1)
-                else:
-                    self.log.debug(f"Failed to extract what.cd user namefrom {mask}")
-                    return mask.host
-
-            return User(mask, channels, id_func, self.bot.db)
-        else:  # pragma: no cover
-            raise ValueError("A valid identifying method should be configured")
+        raise ValueError(  # pragma: no cover
+            "A valid identifying method should be configured"
+        )
 
     @classmethod
     def reload(cls, old: Self) -> Self:  # pragma: no cover
