@@ -8,7 +8,7 @@ services:
       # Settings from config.ini can be set here too, see docs/usage.rst.
       # Without a value, Compose takes it from your shell or the .env file.
       # - IRC3__BOT__SASL_PASSWORD
-      # - IRC3__ONEBOT__PLUGINS__LASTFM__API_KEY
+      # - IRC3__ONEBOT__PLUGINS__URLINFO__YOUTUBE_API_KEY
     depends_on:
       - python-sandbox
 

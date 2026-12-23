@@ -154,7 +154,7 @@ class SpotifyPlugin:
     @command
     def setspotifyuser(self, mask, target, args):
         """
-        Sets the lastfm username of the user
+        Links your Spotify account
 
             %%setspotifyuser
         """

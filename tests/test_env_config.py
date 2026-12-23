@@ -37,12 +37,9 @@ def test_bot_section(tmp_path, key):
     ("plugin", "key"),
     [
         ("hass", "api_key"),
-        ("lastfm", "api_key"),
-        ("lastfm", "api_secret"),
         ("rdw_kenteken", "rdw_app_token"),
         ("spotify", "client_id"),
         ("spotify", "client_secret"),
-        ("trakt", "client_id"),
         ("urlinfo", "youtube_api_key"),
         ("urlinfo", "reddit_client_id"),
         ("urlinfo", "reddit_client_secret"),
@@ -61,11 +58,11 @@ def test_plugin_section(tmp_path, plugin, key):
 def test_environment_overrides_file(tmp_path):
     cfg = load_config(
         tmp_path,
-        "[bot]\n[onebot.plugins.lastfm]\napi_key = file\napi_secret = file\n",
-        {"IRC3__ONEBOT__PLUGINS__LASTFM__API_KEY": "p$a${s}%s"},
+        "[bot]\n[onebot.plugins.hass]\napi_key = file\nhass_host = file\n",
+        {"IRC3__ONEBOT__PLUGINS__HASS__API_KEY": "p$a${s}%s"},
     )
-    assert cfg["onebot.plugins.lastfm"]["api_key"] == "p$a${s}%s"
-    assert cfg["onebot.plugins.lastfm"]["api_secret"] == "file"
+    assert cfg["onebot.plugins.hass"]["api_key"] == "p$a${s}%s"
+    assert cfg["onebot.plugins.hass"]["hass_host"] == "file"
 
 
 def test_mediawiki_password(tmp_path):

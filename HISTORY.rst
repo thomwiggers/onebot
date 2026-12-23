@@ -11,6 +11,8 @@ Breaking changes:
 
 * Require Python 3.11.5 or newer
 * Remove the what.cd plugin and the ``whatcd`` identification method
+* Remove the Last.fm and Trakt plugins. Remove ``onebot.plugins.lastfm`` and
+  ``onebot.plugins.trakt`` from your configuration, or the bot won't start
 * Ignore Twitter links in the URL plugin, as they no longer give useful results
 
 New features:

@@ -537,18 +537,6 @@ wheels = [
 ]
 
 [[package]]
-name = "freezegun"
-version = "1.5.5"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "python-dateutil" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/95/dd/23e2f4e357f8fd3bdff613c1fe4466d21bfb00a6177f238079b17f7b1c84/freezegun-1.5.5.tar.gz", hash = "sha256:ac7742a6cc6c25a2c35e9292dfd554b897b517d2dec26891a2e8debf205cb94a", size = 35914, upload-time = "2025-08-09T10:39:08.338Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/5e/2e/b41d8a1a917d6581fc27a35d05561037b048e47df50f27f8ac9c7e27a710/freezegun-1.5.5-py3-none-any.whl", hash = "sha256:cd557f4a75cf074e84bc374249b9dd491eaeacd61376b9eb3c423282211619d2", size = 19266, upload-time = "2025-08-09T10:39:06.636Z" },
-]
-
-[[package]]
 name = "h11"
 version = "0.16.0"
 source = { registry = "https://pypi.org/simple" }
@@ -637,24 +625,6 @@ wheels = [
 ]
 
 [[package]]
-name = "lfmh"
-version = "1.1.1"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "requests" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/74/69/ae1cc737677fd3c45f7aa52d36465294385719cb085b20e2cd2f99ae7bd8/lfmh-1.1.1.zip", hash = "sha256:37ef96ed423bb0f2539f52b0d8fea0558c1d90ed9c60f159c31f480018d6ceec", size = 34333, upload-time = "2014-04-17T01:22:01.442Z" }
-
-[[package]]
-name = "musicbrainzngs"
-version = "0.7.1"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/0a/67/3e74ae93d90ceeba72ed1a266dd3ca9abd625f315f0afd35f9b034acedd1/musicbrainzngs-0.7.1.tar.gz", hash = "sha256:ab1c0100fd0b305852e65f2ed4113c6de12e68afd55186987b8ed97e0f98e627", size = 117469, upload-time = "2020-01-11T17:38:47.581Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/6d/fd/cef7b2580436910ccd2f8d3deec0f3c81743e15c0eb5b97dde3fbf33c0c8/musicbrainzngs-0.7.1-py2.py3-none-any.whl", hash = "sha256:e841a8f975104c0a72290b09f59326050194081a5ae62ee512f41915090e1a10", size = 25289, upload-time = "2020-01-11T17:38:45.469Z" },
-]
-
-[[package]]
 name = "onebot"
 version = "2.0.0"
 source = { editable = "." }
@@ -665,8 +635,6 @@ dependencies = [
     { name = "dateparser" },
     { name = "irc3" },
     { name = "isodate" },
-    { name = "lfmh" },
-    { name = "musicbrainzngs" },
     { name = "praw" },
     { name = "redis" },
     { name = "requests" },
@@ -677,7 +645,6 @@ dependencies = [
 dev = [
     { name = "betamax" },
     { name = "coverage" },
-    { name = "freezegun" },
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "ruff" },
@@ -693,8 +660,6 @@ requires-dist = [
     { name = "dateparser", specifier = ">=1.5.1" },
     { name = "irc3", specifier = ">=1.1.12" },
     { name = "isodate", specifier = ">=0.7.2" },
-    { name = "lfmh", specifier = ">=1.1.1" },
-    { name = "musicbrainzngs", specifier = ">=0.7.1" },
     { name = "praw", specifier = ">=8.0.3" },
     { name = "redis", specifier = ">=8.2.0" },
     { name = "requests", specifier = ">=2.34.2" },
@@ -705,7 +670,6 @@ requires-dist = [
 dev = [
     { name = "betamax" },
     { name = "coverage" },
-    { name = "freezegun", specifier = ">=1.5.5" },
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "ruff" },
