@@ -4,6 +4,20 @@
 ================================================
 
 This plugin shows the state of Home Assistant sensors
+
+Leave off the ``sensor.`` prefix in sensor names:
+
+.. code-block:: ini
+
+    [onebot.plugins.hass]
+    hass_host = https://homeassistant.example.com
+    api_key = my-long-lived-access-token
+    # Shown by the solar command
+    solar_sensor = inverter_power
+    # Sensors that the sensor command may show
+    sensors =
+        living_room_temperature
+        living_room_humidity
 """
 
 from json import JSONDecodeError
@@ -28,6 +42,7 @@ class HassPlugin:
         self.config = bot.config.get(__name__, {})
         self.api_key = self.config.get("api_key")
         self.hass_host = self.config.get("hass_host")
+        self.solar_sensor = self.config.get("solar_sensor")
         self.allowed_sensors = self.config.get("sensors", [])
 
     @command
@@ -36,7 +51,9 @@ class HassPlugin:
 
         %%solar
         """
-        return self.get_sensor("pv_yield_now")
+        if not self.solar_sensor:
+            return "No solar sensor configured"
+        return self.get_sensor(self.solar_sensor)
 
     @command
     def sensor(self, _mask, _target, args) -> str:
@@ -46,11 +63,12 @@ class HassPlugin:
 
         %%sensor <sensor_name>
         """
-        return self.get_sensor(args["<sensor_name>"])
-
-    def get_sensor(self, sensor_name: str) -> str:
+        sensor_name = args["<sensor_name>"]
         if sensor_name not in self.allowed_sensors:
             return "Invalid sensor"
+        return self.get_sensor(sensor_name)
+
+    def get_sensor(self, sensor_name: str) -> str:
         url = f"{self.hass_host}/api/states/sensor.{sensor_name}"
         headers = {
             "Authorization": f"Bearer {self.api_key}",
