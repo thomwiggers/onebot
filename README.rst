@@ -17,8 +17,6 @@ Features
 --------
 
 * Database plugin
-* Last.FM plugin
-* Trakt.TV plugin
 * Advanced user system
 * Advanced ACL
 * URL information

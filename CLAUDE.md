@@ -38,7 +38,7 @@ Key plugins:
 - **users.py** — User management, NickServ integration, permission system
 - **acl.py** — Access control lists for permission checks
 - **urlinfo.py** — Extracts/displays info from URLs in channels
-- **lastfm.py / trakt.py / spotify.py** — Music/TV integrations
+- **spotify.py** — Spotify now playing
 - **python.py** — Executes Python in Docker sandbox (`python-sandbox/`)
 - **antispam.py** — Rate limiting, spam protection
 
