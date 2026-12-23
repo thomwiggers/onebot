@@ -5,6 +5,10 @@ services:
       - ../config:/config
     environment:
       - PYTHON_SANDBOX_URL=http://python-sandbox:8080
+      # Settings from config.ini can be set here too, see docs/usage.rst.
+      # Without a value, Compose takes it from your shell or the .env file.
+      # - IRC3__BOT__SASL_PASSWORD
+      # - IRC3__ONEBOT__PLUGINS__LASTFM__API_KEY
     depends_on:
       - python-sandbox
 

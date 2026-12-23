@@ -22,6 +22,7 @@ New features:
 * Add the ``whoami`` command, which shows your account and permissions
 * Redact nicknames in replies, so that they don't highlight people
 * Provide Docker images for the bot and the Python sandbox
+* Document how to set passwords and API keys through environment variables
 
 Other changes:
 
