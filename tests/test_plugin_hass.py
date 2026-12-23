@@ -33,7 +33,8 @@ class HassPluginTestCase(BotTestCase):
         "onebot.plugins.hass": {
             "api_key": "secret",
             "hass_host": "https://hass.example.com",
-            "sensors": ["saj_active_power_of_inverter_total_output", "temperature"],
+            "solar_sensor": "inverter_power",
+            "sensors": ["temperature", "humidity"],
         },
         "irc3.plugins.command": {"antiflood": False},
         "cmd": "!",
@@ -54,9 +55,7 @@ class HassPluginTestCase(BotTestCase):
         self.assertSent(["PRIVMSG #chan :PV yield: 1234 W"])
         self.assertEqual(
             get.call_args.args,
-            (
-                "https://hass.example.com/api/states/sensor.saj_active_power_of_inverter_total_output",
-            ),
+            ("https://hass.example.com/api/states/sensor.inverter_power",),
         )
         self.assertEqual(
             get.call_args.kwargs["headers"]["Authorization"], "Bearer secret"
@@ -79,9 +78,16 @@ class HassPluginTestCase(BotTestCase):
 
     def test_no_sensors_configured(self):
         self.callFTU(**{"onebot.plugins.hass": {}})
-        get = self.send("!solar")
+        get = self.send("!sensor temperature")
 
         self.assertSent(["PRIVMSG #chan :Invalid sensor"])
+        get.assert_not_called()
+
+    def test_no_solar_sensor_configured(self):
+        self.callFTU(**{"onebot.plugins.hass": {}})
+        get = self.send("!solar")
+
+        self.assertSent(["PRIVMSG #chan :No solar sensor configured"])
         get.assert_not_called()
 
     def test_http_error(self):
