@@ -33,7 +33,7 @@ class HassPluginTestCase(BotTestCase):
         "onebot.plugins.hass": {
             "api_key": "secret",
             "hass_host": "https://hass.example.com",
-            "sensors": ["pv_yield_now", "temperature"],
+            "sensors": ["saj_active_power_of_inverter_total_output", "temperature"],
         },
         "irc3.plugins.command": {"antiflood": False},
         "cmd": "!",
@@ -54,7 +54,9 @@ class HassPluginTestCase(BotTestCase):
         self.assertSent(["PRIVMSG #chan :PV yield: 1234 W"])
         self.assertEqual(
             get.call_args.args,
-            ("https://hass.example.com/api/states/sensor.pv_yield_now",),
+            (
+                "https://hass.example.com/api/states/sensor.saj_active_power_of_inverter_total_output",
+            ),
         )
         self.assertEqual(
             get.call_args.kwargs["headers"]["Authorization"], "Bearer secret"

@@ -36,7 +36,7 @@ class HassPlugin:
 
         %%solar
         """
-        return self.get_sensor("pv_yield_now")
+        return self.get_sensor("saj_active_power_of_inverter_total_output")
 
     @command
     def sensor(self, _mask, _target, args) -> str:
