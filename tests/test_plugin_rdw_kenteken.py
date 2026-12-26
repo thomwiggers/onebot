@@ -1,4 +1,5 @@
 import unittest
+from datetime import date, timedelta
 from typing import ClassVar
 from unittest.mock import MagicMock, patch
 
@@ -9,6 +10,8 @@ from onebot.plugins.rdw_kenteken import (
     format_drivetrain,
     format_flags,
     format_price,
+    format_summary,
+    format_title,
     normalize_plate,
 )
 from onebot.testing import BotTestCase
@@ -45,30 +48,68 @@ class FormatPriceTest(unittest.TestCase):
 
 
 class FormatDrivetrainTest(unittest.TestCase):
+    PETROL: ClassVar[dict] = {
+        "brandstof_volgnummer": "2",
+        "brandstof_omschrijving": "Benzine",
+        "nettomaximumvermogen": "112.00",
+        "uitlaatemissieniveau": "EURO 6 EA",
+    }
+    ELECTRIC: ClassVar[dict] = {
+        "brandstof_volgnummer": "1",
+        "brandstof_omschrijving": "Elektriciteit",
+        "nominaal_continu_maximumvermogen": "58.00",
+        "netto_max_vermogen_elektrisch": "83.00",
+        "uitlaatemissieniveau": "EURO 6",
+    }
+
     def test_with_full_fuel_record(self):
-        result = format_drivetrain(
-            {"cilinderinhoud": "998"},
-            {
-                "brandstof_omschrijving": "Benzine",
-                "nettomaximumvermogen": "88.30",
-                "uitlaatemissieniveau": "EURO 6 AP",
-            },
-        )
+        result = format_drivetrain({"cilinderinhoud": "998"}, [FUEL_RECORD])
         assert result == "Benzine 1.0L 88kW EURO 6 AP"
 
     def test_without_fuel(self):
-        assert format_drivetrain({"cilinderinhoud": "1598"}, None) == "1.6L"
+        assert format_drivetrain({"cilinderinhoud": "1598"}, []) == "1.6L"
 
     def test_rounds_power(self):
-        result = format_drivetrain(
-            {"cilinderinhoud": "1995"},
-            {
-                "brandstof_omschrijving": "Diesel",
-                "nettomaximumvermogen": "110.50",
-                "uitlaatemissieniveau": "EURO 6 D",
-            },
+        fuel = {"brandstof_omschrijving": "Diesel", "nettomaximumvermogen": "110.50"}
+        assert format_drivetrain({"cilinderinhoud": "1995"}, [fuel]) == (
+            "Diesel 2.0L 111kW"
         )
-        assert result == "Diesel 2.0L 111kW EURO 6 D"
+
+    def test_electric_uses_peak_power(self):
+        fuel = {**self.ELECTRIC, "uitlaatemissieniveau": "AX"}
+        assert format_drivetrain({}, [fuel]) == "Elektriciteit 83kW AX"
+
+    def test_hybrid_shows_both_fuels_in_rdw_order(self):
+        expected = "Elektriciteit 83kW + Benzine 1.8L 112kW EURO 6 EA"
+        vehicle = {"cilinderinhoud": "1798"}
+        for fuels in ([self.ELECTRIC, self.PETROL], [self.PETROL, self.ELECTRIC]):
+            assert format_drivetrain(vehicle, fuels) == expected
+
+    def test_two_burning_fuels_show_engine_size_once(self):
+        lpg = {"brandstof_volgnummer": "1", "brandstof_omschrijving": "LPG"}
+        result = format_drivetrain({"cilinderinhoud": "1598"}, [lpg, self.PETROL])
+        assert result == "LPG 1.6L + Benzine 112kW EURO 6 EA"
+
+
+class FormatTitleTest(unittest.TestCase):
+    def test_make_is_not_repeated(self):
+        v = {"merk": "BMW", "handelsbenaming": "BMW 2002FL", "inrichting": "sedan"}
+        assert format_title(v) == "BMW 2002FL Sedan"
+        assert format_title({**v, "handelsbenaming": "BMW"}) == "BMW Sedan"
+
+    def test_make_kept_when_model_only_shares_letters(self):
+        v = {"merk": "MAN", "handelsbenaming": "MANTRA", "inrichting": "bus"}
+        assert format_title(v) == "MAN MANTRA Bus"
+
+    def test_placeholders_are_hidden(self):
+        for text in ("N.v.t.", "N/A", "NVT", "-", "ONBEKEND", "Niet geregistreerd"):
+            with self.subTest(text=text):
+                v = {"merk": "KIA", "handelsbenaming": text, "inrichting": text}
+                assert format_title(v) == "KIA"
+
+    def test_mpv_stays_uppercase(self):
+        v = {"merk": "KIA", "handelsbenaming": "CARENS", "inrichting": "MPV"}
+        assert format_title(v) == "KIA CARENS MPV"
 
 
 VEHICLE_RECORD = {
@@ -79,7 +120,7 @@ VEHICLE_RECORD = {
     "datum_eerste_toelating": "20211115",
     "datum_eerste_tenaamstelling_in_nederland": "20211115",
     "catalogusprijs": "27645",
-    "vervaldatum_apk": "20270806",
+    "vervaldatum_apk": "20990806",
     "cilinderinhoud": "998",
     "maximale_constructiesnelheid": "190",
     "export_indicator": "Nee",
@@ -123,7 +164,7 @@ class RdwCommandTestCase(BotTestCase):
         self.bot.dispatch(":user!user@host PRIVMSG #chan :!rdw N-524-KT")
         self.assertSent(
             [
-                "PRIVMSG #chan :N524KT: KIA CEED Stationwagen | 2021 | Benzine 1.0L 88kW EURO 6 AP | Catalogus: €27.645 | APK: 06-08-2027 | Top: 190 km/h"
+                "PRIVMSG #chan :N524KT: KIA CEED Stationwagen | 2021 | Benzine 1.0L 88kW EURO 6 AP | Catalogus: €27.645 | APK: 06-08-2099 | Top: 190 km/h"
             ]
         )
 
@@ -169,7 +210,7 @@ class RdwCommandTestCase(BotTestCase):
         self.bot.dispatch(":user!user@host PRIVMSG #chan :!rdw N524KT")
         self.assertSent(
             [
-                "PRIVMSG #chan :N524KT: KIA CEED Stationwagen | 2020 | Benzine 1.0L 88kW EURO 6 AP | Catalogus: €27.645 | APK: 06-08-2027 | Top: 190 km/h",
+                "PRIVMSG #chan :N524KT: KIA CEED Stationwagen | 2020 | Benzine 1.0L 88kW EURO 6 AP | Catalogus: €27.645 | APK: 06-08-2099 | Top: 190 km/h",
                 "PRIVMSG #chan :⚠ N524KT: geïmporteerd",
             ]
         )
@@ -187,9 +228,52 @@ class RdwCommandTestCase(BotTestCase):
         self.bot.dispatch(":user!user@host PRIVMSG #chan :!rdw N524KT")
         self.assertSent(
             [
-                "PRIVMSG #chan :N524KT: KIA CEED Stationwagen | 2021 | 1.0L | Catalogus: €27.645 | APK: 06-08-2027 | Top: 190 km/h"
+                "PRIVMSG #chan :N524KT: KIA CEED Stationwagen | 2021 | 1.0L | Catalogus: €27.645 | APK: 06-08-2099 | Top: 190 km/h"
             ]
         )
+
+    @patch("onebot.plugins.rdw_kenteken.requests.get")
+    def test_missing_price_still_returns_summary(self, mock_get):
+        vehicle = {k: v for k, v in VEHICLE_RECORD.items() if k != "catalogusprijs"}
+        mock_get.side_effect = [
+            _mock_response([vehicle]),
+            _mock_response([FUEL_RECORD]),
+        ]
+        self.bot.dispatch(":user!user@host PRIVMSG #chan :!rdw N524KT")
+        self.assertSent(
+            [
+                "PRIVMSG #chan :N524KT: KIA CEED Stationwagen | 2021 | Benzine 1.0L 88kW EURO 6 AP | APK: 06-08-2099 | Top: 190 km/h"
+            ]
+        )
+
+
+class FormatSummaryTest(unittest.TestCase):
+    def test_each_optional_field_can_be_missing(self):
+        full = format_summary("N524KT", VEHICLE_RECORD, [FUEL_RECORD])
+        shown = {
+            "handelsbenaming": "CEED ",
+            "datum_eerste_toelating": " | 2021",
+            "catalogusprijs": " | Catalogus: €27.645",
+            "vervaldatum_apk": " | APK: 06-08-2099",
+            "cilinderinhoud": " 1.0L",
+            "maximale_constructiesnelheid": " | Top: 190 km/h",
+            "brandstof_omschrijving": "Benzine ",
+            "nettomaximumvermogen": " 88kW",
+            "uitlaatemissieniveau": " EURO 6 AP",
+        }
+        for field, text in shown.items():
+            with self.subTest(field=field):
+                vehicle = {k: v for k, v in VEHICLE_RECORD.items() if k != field}
+                fuel = {k: v for k, v in FUEL_RECORD.items() if k != field}
+                assert text in full
+                assert format_summary("N524KT", vehicle, [fuel]) == full.replace(
+                    text, ""
+                )
+
+    def test_only_required_fields(self):
+        vehicle = {"merk": "KIA", "inrichting": "stationwagen"}
+        assert format_summary("N524KT", vehicle, []) == "N524KT: KIA Stationwagen"
+        assert format_flags("N524KT", vehicle) is None
 
 
 class FormatFlagsTest(unittest.TestCase):
@@ -212,12 +296,29 @@ class FormatFlagsTest(unittest.TestCase):
         assert format_flags("N524KT", v) == "⚠ N524KT: geëxporteerd"
 
     def test_suspicious_mileage(self):
-        v = {**VEHICLE_RECORD, "tellerstandoordeel": "Niet logisch"}
+        v = {**VEHICLE_RECORD, "tellerstandoordeel": "Onlogisch"}
         result = format_flags("N524KT", v)
         assert (
             result
-            == "⚠ N524KT: verdachte kilometerstand (tellerstandoordeel: Niet logisch)"
+            == "⚠ N524KT: verdachte kilometerstand (tellerstandoordeel: Onlogisch)"
         )
+
+    def test_unjudged_mileage_is_not_suspicious(self):
+        for verdict in ("Geen oordeel", "Niet geregistreerd"):
+            with self.subTest(verdict=verdict):
+                v = {**VEHICLE_RECORD, "tellerstandoordeel": verdict}
+                assert format_flags("N524KT", v) is None
+
+    def test_expired_apk(self):
+        today = date.today()
+        cases = {
+            today - timedelta(days=1): "⚠ N524KT: APK verlopen",
+            today: None,
+        }
+        for apk, expected in cases.items():
+            with self.subTest(apk=apk):
+                v = {**VEHICLE_RECORD, "vervaldatum_apk": f"{apk:%Y%m%d}"}
+                assert format_flags("N524KT", v) == expected
 
     def test_open_recall(self):
         v = {**VEHICLE_RECORD, "openstaande_terugroepactie_indicator": "Ja"}
