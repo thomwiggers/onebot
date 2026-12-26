@@ -9,6 +9,7 @@ from onebot.plugins.rdw_kenteken import (
     format_drivetrain,
     format_flags,
     format_price,
+    format_summary,
     normalize_plate,
 )
 from onebot.testing import BotTestCase
@@ -190,6 +191,48 @@ class RdwCommandTestCase(BotTestCase):
                 "PRIVMSG #chan :N524KT: KIA CEED Stationwagen | 2021 | 1.0L | Catalogus: €27.645 | APK: 06-08-2027 | Top: 190 km/h"
             ]
         )
+
+    @patch("onebot.plugins.rdw_kenteken.requests.get")
+    def test_missing_price_still_returns_summary(self, mock_get):
+        vehicle = {k: v for k, v in VEHICLE_RECORD.items() if k != "catalogusprijs"}
+        mock_get.side_effect = [
+            _mock_response([vehicle]),
+            _mock_response([FUEL_RECORD]),
+        ]
+        self.bot.dispatch(":user!user@host PRIVMSG #chan :!rdw N524KT")
+        self.assertSent(
+            [
+                "PRIVMSG #chan :N524KT: KIA CEED Stationwagen | 2021 | Benzine 1.0L 88kW EURO 6 AP | APK: 06-08-2027 | Top: 190 km/h"
+            ]
+        )
+
+
+class FormatSummaryTest(unittest.TestCase):
+    def test_any_single_field_can_be_missing(self):
+        full = format_summary("N524KT", VEHICLE_RECORD, FUEL_RECORD)
+        shown = {
+            "merk": "KIA ",
+            "handelsbenaming": "CEED ",
+            "inrichting": " Stationwagen",
+            "datum_eerste_toelating": " | 2021",
+            "catalogusprijs": " | Catalogus: €27.645",
+            "vervaldatum_apk": " | APK: 06-08-2027",
+            "cilinderinhoud": " 1.0L",
+            "maximale_constructiesnelheid": " | Top: 190 km/h",
+            "brandstof_omschrijving": "Benzine ",
+            "nettomaximumvermogen": " 88kW",
+            "uitlaatemissieniveau": " EURO 6 AP",
+        }
+        for field, text in shown.items():
+            with self.subTest(field=field):
+                vehicle = {k: v for k, v in VEHICLE_RECORD.items() if k != field}
+                fuel = {k: v for k, v in FUEL_RECORD.items() if k != field}
+                assert text in full
+                assert format_summary("N524KT", vehicle, fuel) == full.replace(text, "")
+
+    def test_only_plate_known(self):
+        assert format_summary("N524KT", {"kenteken": "N524KT"}, {}) == "N524KT"
+        assert format_flags("N524KT", {"kenteken": "N524KT"}) is None
 
 
 class FormatFlagsTest(unittest.TestCase):

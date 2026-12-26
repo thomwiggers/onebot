@@ -50,11 +50,14 @@ def format_drivetrain(vehicle: dict, fuel: dict | None) -> str:
     'Benzine 1.0L 88kW EURO 6 AP'
     >>> format_drivetrain({"cilinderinhoud": "998"}, None)
     '1.0L'
+    >>> format_drivetrain({}, {"brandstof_omschrijving": "Elektriciteit"})
+    'Elektriciteit'
     """
     parts = []
-    if fuel:
+    if fuel and fuel.get("brandstof_omschrijving"):
         parts.append(fuel["brandstof_omschrijving"])
-    parts.append(f"{int(vehicle['cilinderinhoud']) / 1000:.1f}L")
+    if vehicle.get("cilinderinhoud"):
+        parts.append(f"{int(vehicle['cilinderinhoud']) / 1000:.1f}L")
     if fuel:
         if fuel.get("nettomaximumvermogen"):
             parts.append(f"{int(float(fuel['nettomaximumvermogen']) + 0.5)}kW")
@@ -64,24 +67,32 @@ def format_drivetrain(vehicle: dict, fuel: dict | None) -> str:
 
 
 def format_summary(plate: str, vehicle: dict, fuel: dict | None) -> str:
-    """Format a one-line vehicle summary for IRC."""
-    year = vehicle["datum_eerste_toelating"][:4]
-    drivetrain = format_drivetrain(vehicle, fuel)
-    apk = format_date(vehicle["vervaldatum_apk"])
-    price = format_price(vehicle["catalogusprijs"])
-    speed = vehicle.get("maximale_constructiesnelheid", "")
-    title = (
-        f"{vehicle['merk']} {vehicle['handelsbenaming']} "
-        f"{vehicle['inrichting'].capitalize()}"
+    """Format a one-line vehicle summary for IRC.
+
+    RDW leaves out fields that have no value, so any of them can be missing.
+
+    >>> format_summary("N524KT", {"merk": "KIA"}, None)
+    'N524KT: KIA'
+    """
+    title = " ".join(
+        part
+        for part in (
+            vehicle.get("merk"),
+            vehicle.get("handelsbenaming"),
+            vehicle.get("inrichting", "").capitalize(),
+        )
+        if part
     )
-    parts = [
-        f"{plate}: {title}",
-        year,
-        drivetrain,
-        f"Catalogus: {price}",
-        f"APK: {apk}",
-    ]
-    if speed:
+    parts = [f"{plate}: {title}" if title else plate]
+    if first_registration := vehicle.get("datum_eerste_toelating"):
+        parts.append(first_registration[:4])
+    if drivetrain := format_drivetrain(vehicle, fuel):
+        parts.append(drivetrain)
+    if price := vehicle.get("catalogusprijs"):
+        parts.append(f"Catalogus: {format_price(price)}")
+    if apk := vehicle.get("vervaldatum_apk"):
+        parts.append(f"APK: {format_date(apk)}")
+    if speed := vehicle.get("maximale_constructiesnelheid"):
         parts.append(f"Top: {speed} km/h")
     return " | ".join(parts)
 
