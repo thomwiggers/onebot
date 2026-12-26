@@ -71,6 +71,18 @@ class FormatDrivetrainTest(unittest.TestCase):
         )
         assert result == "Diesel 2.0L 111kW EURO 6 D"
 
+    def test_electric_uses_peak_power(self):
+        result = format_drivetrain(
+            {},
+            {
+                "brandstof_omschrijving": "Elektriciteit",
+                "nominaal_continu_maximumvermogen": "88.00",
+                "netto_max_vermogen_elektrisch": "208.00",
+                "uitlaatemissieniveau": "AX",
+            },
+        )
+        assert result == "Elektriciteit 208kW AX"
+
 
 VEHICLE_RECORD = {
     "kenteken": "N524KT",
@@ -254,12 +266,18 @@ class FormatFlagsTest(unittest.TestCase):
         assert format_flags("N524KT", v) == "⚠ N524KT: geëxporteerd"
 
     def test_suspicious_mileage(self):
-        v = {**VEHICLE_RECORD, "tellerstandoordeel": "Niet logisch"}
+        v = {**VEHICLE_RECORD, "tellerstandoordeel": "Onlogisch"}
         result = format_flags("N524KT", v)
         assert (
             result
-            == "⚠ N524KT: verdachte kilometerstand (tellerstandoordeel: Niet logisch)"
+            == "⚠ N524KT: verdachte kilometerstand (tellerstandoordeel: Onlogisch)"
         )
+
+    def test_unjudged_mileage_is_not_suspicious(self):
+        for verdict in ("Geen oordeel", "Niet geregistreerd"):
+            with self.subTest(verdict=verdict):
+                v = {**VEHICLE_RECORD, "tellerstandoordeel": verdict}
+                assert format_flags("N524KT", v) is None
 
     def test_open_recall(self):
         v = {**VEHICLE_RECORD, "openstaande_terugroepactie_indicator": "Ja"}

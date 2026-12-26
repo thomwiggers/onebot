@@ -51,6 +51,38 @@ def format_price(price_str: str) -> str:
     return "€" + f"{int(price_str):,}".replace(",", ".")
 
 
+def format_power(vehicle: dict, fuel: dict) -> str | None:
+    """Format the power, which RDW stores in other fields for electric vehicles.
+
+    >>> format_power({}, {"nettomaximumvermogen": "88.30"})
+    '88kW'
+    >>> format_power({}, {"netto_max_vermogen_elektrisch": "208.00", "nominaal_continu_maximumvermogen": "88.00"})
+    '208kW'
+
+    Older electric cars only have the continuous power, which is well below the peak.
+
+    >>> format_power({}, {"nominaal_continu_maximumvermogen": "43.00"})
+    '43kW continu'
+
+    In a hybrid, the electric motor's power would look like that of the whole car.
+
+    >>> format_power({"cilinderinhoud": "1798"}, {"netto_max_vermogen_elektrisch": "83.00"})
+    """
+    if power := fuel.get("nettomaximumvermogen"):
+        return _format_kw(power)
+    if vehicle.get("cilinderinhoud"):
+        return None
+    if power := fuel.get("netto_max_vermogen_elektrisch"):
+        return _format_kw(power)
+    if power := fuel.get("nominaal_continu_maximumvermogen"):
+        return f"{_format_kw(power)} continu"
+    return None
+
+
+def _format_kw(power: str) -> str:
+    return f"{int(float(power) + 0.5)}kW"
+
+
 def format_drivetrain(vehicle: dict, fuel: dict | None) -> str:
     """Format drivetrain: fuel type, engine size, power, emission level.
 
@@ -67,8 +99,8 @@ def format_drivetrain(vehicle: dict, fuel: dict | None) -> str:
     if vehicle.get("cilinderinhoud"):
         parts.append(f"{int(vehicle['cilinderinhoud']) / 1000:.1f}L")
     if fuel:
-        if fuel.get("nettomaximumvermogen"):
-            parts.append(f"{int(float(fuel['nettomaximumvermogen']) + 0.5)}kW")
+        if power := format_power(vehicle, fuel):
+            parts.append(power)
         if fuel.get("uitlaatemissieniveau"):
             parts.append(fuel["uitlaatemissieniveau"])
     return " ".join(parts)
@@ -123,9 +155,10 @@ def format_flags(plate: str, vehicle: dict) -> str | None:
     if vehicle.get("export_indicator") == "Ja":
         flags.append("geëxporteerd")
 
-    tellerstand = vehicle.get("tellerstandoordeel", "Logisch")
-    if tellerstand and tellerstand != "Logisch":
-        flags.append(f"verdachte kilometerstand (tellerstandoordeel: {tellerstand})")
+    # The other values, "Geen oordeel" and "Niet geregistreerd", mean that RDW
+    # didn't judge the mileage, which says nothing bad about the vehicle.
+    if vehicle.get("tellerstandoordeel") == "Onlogisch":
+        flags.append("verdachte kilometerstand (tellerstandoordeel: Onlogisch)")
 
     if vehicle.get("openstaande_terugroepactie_indicator") == "Ja":
         flags.append("openstaande terugroepactie")
