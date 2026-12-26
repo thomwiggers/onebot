@@ -208,12 +208,10 @@ class RdwCommandTestCase(BotTestCase):
 
 
 class FormatSummaryTest(unittest.TestCase):
-    def test_any_single_field_can_be_missing(self):
+    def test_each_optional_field_can_be_missing(self):
         full = format_summary("N524KT", VEHICLE_RECORD, FUEL_RECORD)
         shown = {
-            "merk": "KIA ",
             "handelsbenaming": "CEED ",
-            "inrichting": " Stationwagen",
             "datum_eerste_toelating": " | 2021",
             "catalogusprijs": " | Catalogus: €27.645",
             "vervaldatum_apk": " | APK: 06-08-2027",
@@ -230,9 +228,10 @@ class FormatSummaryTest(unittest.TestCase):
                 assert text in full
                 assert format_summary("N524KT", vehicle, fuel) == full.replace(text, "")
 
-    def test_only_plate_known(self):
-        assert format_summary("N524KT", {"kenteken": "N524KT"}, {}) == "N524KT"
-        assert format_flags("N524KT", {"kenteken": "N524KT"}) is None
+    def test_only_required_fields(self):
+        vehicle = {"merk": "KIA", "inrichting": "stationwagen"}
+        assert format_summary("N524KT", vehicle, {}) == "N524KT: KIA Stationwagen"
+        assert format_flags("N524KT", vehicle) is None
 
 
 class FormatFlagsTest(unittest.TestCase):
