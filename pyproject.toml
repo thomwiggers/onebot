@@ -23,10 +23,10 @@ dependencies = [
   "beautifulsoup4>=4.15.0",
   "requests>=2.34.2",
   "isodate>=0.7.2",
-  "cryptography>=50.0.1",
+  "cryptography>=51.0.1",
   "tekore>=7.0.0",
   "dateparser>=1.5.1",
-  "redis>=8.2.0",
+  "redis>=8.2.1",
   "praw>=8.0.3",
   "curl-cffi>=0.17.1",
 ]
